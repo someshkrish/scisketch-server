@@ -1,0 +1,19 @@
+# Maven / Gradle
+target/
+build/
+
+# IDEs
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# OS junk
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Spring Boot
+*.pid
