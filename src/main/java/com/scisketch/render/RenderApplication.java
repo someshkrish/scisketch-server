@@ -2,8 +2,10 @@ package com.scisketch.render;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.autoconfigure.domain.EntityScan;
 
 @SpringBootApplication
+@EntityScan(basePackages = "com.scisketch.render.modal")
 public class RenderApplication {
 
 	public static void main(String[] args) {
