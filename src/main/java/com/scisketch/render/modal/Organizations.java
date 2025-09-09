@@ -62,4 +62,9 @@ public class Organizations {
     public void setUname(String uname) {
         this.uname = uname;
     }
+
+    @PrePersist
+    protected void onCreate() {
+        this.createdAt = System.currentTimeMillis();
+    }
 }

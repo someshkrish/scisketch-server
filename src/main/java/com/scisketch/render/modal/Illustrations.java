@@ -24,6 +24,10 @@ public class Illustrations {
         this.s3Id = s3Id;
     }
 
+    public Illustrations() {
+
+    }
+
     public Long getId() {
         return id;
     }

@@ -21,7 +21,7 @@ public class DynamicIdGenerator implements IdentifierGenerator {
             OrganizationsRepository organizationsRepository = BeanUtil.getBean(OrganizationsRepository.class);
 
             DataSpaceRanges activeRange = dataSpaceRangesRepo
-                    .findActiveRangeByOrgIdForUpdate(orgId)
+                    .findActiveRangeByOrgIdForUpdate(organizationsRepository.findByOrgId(1L))
                     .orElseThrow(() -> new RuntimeException("No active space range found for orgId: " + orgId));
 
             long newId = activeRange.getCurrentId() + 1;

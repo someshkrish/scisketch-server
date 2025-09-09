@@ -1,24 +1,56 @@
 package com.scisketch.render.util;
 
-import jakarta.annotation.PostConstruct;
+import com.scisketch.render.modal.Illustrations;
+import com.scisketch.render.modal.Organizations;
+import com.scisketch.render.repository.ApplicationParamsRepository;
+import com.scisketch.render.repository.DataSpaceRangesRepository;
+import com.scisketch.render.repository.IllustrationsRepository;
+import com.scisketch.render.repository.OrganizationsRepository;
+import com.scisketch.render.service.ApplicationParamsService;
+import com.scisketch.render.service.DataSpaceRangesService;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import jakarta.persistence.TypedQuery;
+import org.hibernate.query.Query;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.Root;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.List;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 @Component
 public class RlsPolicyConfigurer {
+    private static final Logger LOGGER = Logger.getLogger(RlsPolicyConfigurer.class.getName());
 
     @Autowired
     private DataSource dataSource;
+    @Autowired
+    private OrganizationsRepository orgRepos;
+    @Autowired
+    private DataSpaceRangesService dsService;
+    @Autowired
+    private ApplicationParamsService appParamsService;
+    @Autowired
+    private IllustrationsRepository illustrationRep;
 
-    @PostConstruct
+    @PersistenceContext
+    private EntityManager entityManager;
+
+    @EventListener(ApplicationReadyEvent.class)
     public void applyRlsPolicies() {
         try (Connection connection = dataSource.getConnection();
              Statement stmt = connection.createStatement()) {
+            LOGGER.log(Level.INFO, "Executing RLS policy configurer.");
 
             String rlsScript = loadRlsScript();  // Load your script from file or hardcode here
 
@@ -26,6 +58,37 @@ public class RlsPolicyConfigurer {
 
         } catch (SQLException e) {
             throw new RuntimeException("Failed to apply RLS policies at startup", e);
+        }
+
+        try {
+            LOGGER.log(Level.INFO, "Executing prepopulation code for demo product");
+//            String userMailID = "somesh4653@gmail.com";
+//
+//            CriteriaBuilder cb = entityManager.getCriteriaBuilder();
+//            CriteriaQuery<Organizations> query = cb.createQuery(Organizations.class);
+//            Root<Organizations> root = query.from(Organizations.class);
+//
+//            query.select(root)
+//                    .where(cb.equal(root.get("emailId"), userMailID));
+//            List<Organizations> result = entityManager.createQuery(query).getResultList();
+//            LOGGER.log(Level.INFO, "result set: {0}", new Object[]{result.toString()});
+
+
+//            appParamsService.updateLastSpaceEnd(9_999_999L);
+//            if(result.isEmpty()) {
+//                Organizations newOrg = new Organizations();
+//                newOrg.setEmailId(userMailID);
+//                newOrg.setUname("DragMos");
+//                orgRepos.save(newOrg);
+//            }
+//            dsService.generateSpaceRangeForNewOrg(orgRepos.findByUname("DragMos").getFirst());
+
+//            Illustrations illustrations = new Illustrations();
+//            illustrations.setDescription("My Second Illustration");
+//            illustrations.setName("Dragon");
+//            illustrationRep.save(illustrations);
+        } catch (Exception e) {
+            LOGGER.log(Level.SEVERE, "Exception while populating demo data: {0}", e.getMessage());
         }
     }
 

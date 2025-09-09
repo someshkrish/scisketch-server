@@ -20,6 +20,10 @@ public class ApplicationParams {
         this.paramValue = paramValue;
     }
 
+    public ApplicationParams() {
+
+    }
+
     public Long getId() {
         return id;
     }

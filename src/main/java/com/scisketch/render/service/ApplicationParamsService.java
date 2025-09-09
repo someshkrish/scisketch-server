@@ -6,14 +6,16 @@ import jakarta.transaction.Transactional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.util.Optional;
+
 @Service
 public class ApplicationParamsService {
+    private final String paramName = "lastSpaceEnd";
     @Autowired
     ApplicationParamsRepository appParamsRepo;
 
     @Transactional
     public Long getLastSpaceEnd() {
-        String paramName = "lastSpaceEnd";
         ApplicationParams param = appParamsRepo
                 .findByParamNameForUpdate(paramName)
                 .orElseThrow(() -> new RuntimeException("Application param not found for lastSpaceEnd"));
@@ -22,11 +24,17 @@ public class ApplicationParamsService {
 
     @Transactional
     public void updateLastSpaceEnd(long lastSpaceEnd) {
-        String paramName = "lastSpaceEnd";
-        ApplicationParams param = appParamsRepo
-                .findByParamNameForUpdate(paramName)
-                .orElseThrow(() -> new RuntimeException("Application param not found for lastSpaceEnd"));
-        param.setParamValue(String.valueOf(lastSpaceEnd));
-        appParamsRepo.save(param);
+        Optional<ApplicationParams> param = appParamsRepo
+                .findByParamNameForUpdate(paramName);
+        if(param.isPresent()) {
+            ApplicationParams appParam = param.get();
+            appParam.setParamValue(String.valueOf(lastSpaceEnd));
+            appParamsRepo.save(appParam);
+        } else {
+            ApplicationParams newAppParam= new ApplicationParams();
+            newAppParam.setParamName(paramName);
+            newAppParam.setParamValue(String.valueOf(lastSpaceEnd));
+            appParamsRepo.save(newAppParam);
+        }
     }
 }
