@@ -3,7 +3,6 @@ package com.scisketch.render.service;
 import com.scisketch.render.modal.DataSpaceRanges;
 import com.scisketch.render.modal.Organizations;
 import com.scisketch.render.repository.DataSpaceRangesRepository;
-import com.scisketch.render.repository.IllustrationsRepository;
 import jakarta.transaction.Transactional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;

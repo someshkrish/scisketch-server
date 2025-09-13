@@ -44,3 +44,6 @@ CREATE TABLE users (
      user_mail VARCHAR(255),
      role VARCHAR(255)
 );
+
+INSERT INTO application_params (id, param_name, param_value)
+VALUES (1, 'lastSpaceEnd', '9999999');

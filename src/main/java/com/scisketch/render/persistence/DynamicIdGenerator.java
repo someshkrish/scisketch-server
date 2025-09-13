@@ -15,13 +15,13 @@ public class DynamicIdGenerator implements IdentifierGenerator {
     @Override
     public Object generate(SharedSessionContractImplementor session, Object object ) {
         try {
-            Long orgId = 1L;
+            Long orgId = OrgContextHolder.getOrgId();
             DataSpaceRangesRepository dataSpaceRangesRepo = BeanUtil.getBean(DataSpaceRangesRepository.class);
             ApplicationParamsService applicationParamsService = BeanUtil.getBean(ApplicationParamsService.class);
             OrganizationsRepository organizationsRepository = BeanUtil.getBean(OrganizationsRepository.class);
 
             DataSpaceRanges activeRange = dataSpaceRangesRepo
-                    .findActiveRangeByOrgIdForUpdate(organizationsRepository.findByOrgId(1L))
+                    .findActiveRangeByOrgIdForUpdate(organizationsRepository.findByOrgId(orgId))
                     .orElseThrow(() -> new RuntimeException("No active space range found for orgId: " + orgId));
 
             long newId = activeRange.getCurrentId() + 1;

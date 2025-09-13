@@ -1,4 +1,4 @@
-package com.scisketch.render;
+package com.scisketch.render.configuration;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.orm.jpa.HibernatePropertiesCustomizer;
