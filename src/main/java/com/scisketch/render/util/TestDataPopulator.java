@@ -37,8 +37,8 @@ public class TestDataPopulator {
     public void populateDummyData() {
         try {
             LOGGER.log(Level.INFO, "Executing prepopulation code for demo product");
-            String userMailID = "somesh@google.com";
-            String userId = "DragMos";
+            String userMailID = "somesh4653@google.com";
+            String userId = "Dragon";
 
             CriteriaBuilder cb = entityManager.getCriteriaBuilder();
             CriteriaQuery<Organizations> query = cb.createQuery(Organizations.class);
@@ -58,8 +58,8 @@ public class TestDataPopulator {
                 dsService.generateSpaceRangeForNewOrg(orgRepos.findByUname(userId).getFirst());
             }
 
-//            OrgContextHolder.setOrgId(orgRepos.findByUname(userId).getFirst().getOrgId());
-//            illustrationService.addNewIllustration("nth illustraton", "My nth illustration");
+            OrgContextHolder.setOrgId(orgRepos.findByUname(userId).getFirst().getOrgId());
+            illustrationService.addNewIllustration("nth illustraton", "My nth illustration");
         } catch (Exception e) {
             LOGGER.log(Level.SEVERE, "Exception while populating demo data: {0}", e.getMessage());
         }
