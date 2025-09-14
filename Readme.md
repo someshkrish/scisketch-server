@@ -51,7 +51,7 @@ Each user would be allocated a dedicated space range `10000000`. The space range
 The last allocated space's end value would be present in application params table with key value `lastSpaceEnd`.
 ![img_4.png](img_4.png)
 
-The RLS policy, currently would be applied to all tables created via `V2__init_schema` migration sql file. The RLS policy has been defined in `V4__apply_rls.sql` file. The script would create two policies for each table one for insert and another one for rest of the operations. The `transfer_roles` and `apply_rls` need to be applied during each schema migration process.
+The RLS policy, currently would be applied to all tables created via `V2__init_schema` migration sql file. The RLS policy has been defined in `V4__apply_rls.sql` file. The script would create two policies for each table one for insert and another one for rest of the operations. The `transfer_roles` and `apply_rls` need to be applied during each schema migration process. This policy is skipped for the following tables `application_params,data_space_ranges,organizations,flyway_schema_history`.
 Row-Level Security Policies (`pg_policies` Table)
 ![img_5.png](img_5.png)
 
