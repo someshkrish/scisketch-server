@@ -3,6 +3,7 @@
 2. Postgres - 17
 3. Dependency management - Maven
 4. Database migration - Flyway
+5. S3 for local setup - Minio
 ---
 ## Postgres Users To Be Created Manually
 1. We need a flyway user to run flyway migration scripts.
@@ -70,3 +71,16 @@ Sample data in `Illustrations` table
 
 In each request `X-Org-Id` header has to be set in the request headers with the org id, so that all the CRUD operations would be validated according to the RLS policy configured.
 ![img.png](img.png)
+
+---
+## Minio
+1. Install minio and ensure it has started and running in http://localhost:9000
+2. The minio url, user name and password are configured in S3Config class.
+
+3. On accessing http://localhost:9000, you can access minio console
+![img_6.png](img_6.png)
+
+Ways To Test Minio:
+1. In command prompt / terminal you can use `curl` to upload some sample images from your local file system to minio
+`curl -F "file=@path/to/img.png" http://localhost:8080/test/s3/upload ` - `@` is important don't omit it. After this command you can see the img in Minio bucket.
+![img_7.png](img_7.png)
