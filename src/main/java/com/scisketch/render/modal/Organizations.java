@@ -1,5 +1,6 @@
 package com.scisketch.render.modal;
 
+import com.scisketch.render.persistence.UUID;
 import jakarta.persistence.*;
 
 import java.util.List;
@@ -7,23 +8,21 @@ import java.util.List;
 @Entity
 public class Organizations {
     @Id
-    @GeneratedValue(strategy = GenerationType.SEQUENCE, generator = "organization_seq")
-    @SequenceGenerator(name = "organization_seq", sequenceName = "organization_sequence", allocationSize = 1)
+    @UUID
     @Column(name="org_id")
-    private Long orgId;
-    @Column(name="user_name")
-    private String uname;
-    @Column(name="email_id")
-    private String emailId;
+    private String orgId;
+    @Column(name="org_name")
+    private String orgName;
     @Column(name="created_at")
     private Long createdAt;
     @OneToMany(mappedBy = "orgId", cascade = CascadeType.ALL)
-    List<DataSpaceRanges> dataSpaces;
+    List<Workspaces> workspaces;
+    @OneToMany(mappedBy = "orgId")
+    List<Users> users;
 
-    public Organizations(Long orgId, String uname, String emailId, Long createdAt) {
+    public Organizations(String orgId, String orgName, Long createdAt) {
         this.orgId = orgId;
-        this.uname = uname;
-        this.emailId = emailId;
+        this.orgName = orgName;
         this.createdAt = createdAt;
     }
 
@@ -31,20 +30,12 @@ public class Organizations {
 
     }
 
-    public Long getOrgId() {
+    public String getOrgId() {
         return orgId;
     }
 
-    public void setOrgId(Long orgId) {
+    public void setOrgId(String orgId) {
         this.orgId = orgId;
-    }
-
-    public String getEmailId() {
-        return emailId;
-    }
-
-    public void setEmailId(String emailId) {
-        this.emailId = emailId;
     }
 
     public Long getCreatedAt() {
@@ -55,12 +46,12 @@ public class Organizations {
         this.createdAt = createdAt;
     }
 
-    public String getUname() {
-        return uname;
+    public String getOrgName() {
+        return orgName;
     }
 
-    public void setUname(String uname) {
-        this.uname = uname;
+    public void setOrgName(String orgname) {
+        this.orgName = orgname;
     }
 
     @PrePersist

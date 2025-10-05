@@ -1,35 +1,44 @@
 package com.scisketch.render.modal;
 
-import com.scisketch.render.persistence.DynamicID;
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
+import com.scisketch.render.persistence.UUID;
+import jakarta.persistence.*;
+
+import java.util.Set;
 
 @Entity
 @Table(name="users")
 public class Users {
     @Id
-    @DynamicID
-    private Long id;
+    @UUID
+    private String id;
     @Column(name="user_name")
     private String userName;
     @Column(name="user_mail")
     private String userMail;
-    private String role;
+    @ManyToOne
+    @JoinColumn(name="org_id")
+    private Organizations orgId;
 
-    public Users(Long id, String userName, String userMail, String role) {
+    @OneToMany(mappedBy = "user", cascade = CascadeType.ALL, orphanRemoval = true)
+    private Set<UserRole> userRoleSet;
+    @OneToMany(mappedBy = "user", cascade = CascadeType.ALL, orphanRemoval = true)
+    private Set<UserWorkspaceMapping> userWorkspaceMappings;
+
+    public Users(String id, String userName, String userMail) {
         this.id = id;
         this.userName = userName;
         this.userMail = userMail;
-        this.role = role;
     }
 
-    public Long getId() {
+    public Users() {
+
+    }
+
+    public String getId() {
         return id;
     }
 
-    public void setId(Long id) {
+    public void setId(String id) {
         this.id = id;
     }
 
@@ -49,11 +58,11 @@ public class Users {
         this.userMail = userMail;
     }
 
-    public String getRole() {
-        return role;
+    public Organizations getOrgId() {
+        return orgId;
     }
 
-    public void setRole(String role) {
-        this.role = role;
+    public void setOrgId(Organizations orgId) {
+        this.orgId = orgId;
     }
 }

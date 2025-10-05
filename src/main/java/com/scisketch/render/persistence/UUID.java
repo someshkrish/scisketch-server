@@ -11,6 +11,6 @@ import static java.lang.annotation.ElementType.METHOD;
 
 @Retention( RetentionPolicy.RUNTIME)
 @Target({ FIELD, METHOD})
-@IdGeneratorType(DynamicIdGenerator.class)
-public @interface DynamicID {
+@IdGeneratorType(UUIDGenerator.class)
+public @interface UUID {
 }
