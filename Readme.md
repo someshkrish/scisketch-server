@@ -84,3 +84,17 @@ Ways To Test Minio:
 1. In command prompt / terminal you can use `curl` to upload some sample images from your local file system to minio
 `curl -F "file=@path/to/img.png" http://localhost:8080/test/s3/upload ` - `@` is important don't omit it. After this command you can see the img in Minio bucket.
 ![img_7.png](img_7.png)
+
+---
+## Generate a keystore file using this command for authentication operation
+```
+keytool -genkeypair \
+  -alias jwt-key \
+  -keyalg RSA \
+  -keysize 2048 \
+  -validity 3650 \
+  -keystore jwt-keystore.jks \
+  -storepass changeit \
+  -keypass changeit \
+  -dname "CN=JWT, OU=Security, O=SciSketch, L=City, S=State, C=IN"
+```
