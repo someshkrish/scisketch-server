@@ -3,7 +3,6 @@ package com.scisketch.render;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.autoconfigure.domain.EntityScan;
-import org.springframework.stereotype.Component;
 
 @SpringBootApplication
 @EntityScan(basePackages = "com.scisketch.render.modal")
