@@ -13,7 +13,7 @@ public class Users {
     private String id;
     @Column(name="user_name")
     private String userName;
-    @Column(name="user_mail")
+    @Column(name="user_mail", unique = true)
     private String userMail;
     @ManyToOne
     @JoinColumn(name="org_id")

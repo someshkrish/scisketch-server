@@ -27,7 +27,7 @@ public class AccountsController {
         this.accountsService = accountsService;
     }
 
-    @PostMapping("/signup")
+    @PostMapping("/create")
     public void createAccount(@RequestBody Map<String, Object> signupParams, HttpServletResponse response) {
         try {
             Logger.getLogger(AccountsController.class.getName()).info("Signup Params: " + signupParams);

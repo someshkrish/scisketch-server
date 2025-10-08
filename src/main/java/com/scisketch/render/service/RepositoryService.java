@@ -28,7 +28,7 @@ public class RepositoryService {
 
         @Transactional
         public Organizations getOrganizationById(String orgId) {
-            return organizationsRepository.findById(orgId).orElse(null);
+            return organizationsRepository.findByOrgId(orgId);
         }
     }
 
@@ -46,6 +46,11 @@ public class RepositoryService {
             usersRepository.save(user);
             return user.getId();
         }
+
+        @Transactional
+        public Users getUserByEmail(String emailId) {
+            return usersRepository.findByUserMail(emailId); 
+        }
     }
 
     @Component
@@ -61,5 +66,10 @@ public class RepositoryService {
             passwordRepository.save(pwd);
         }       
 
+        @Transactional
+        public String getPasswordByUserId(String userId) {  
+            Password pwd = passwordRepository.findPasswordByUserId(userId);
+            return pwd != null ? pwd.getPasswordHash() : null;
+        }
     }
 }

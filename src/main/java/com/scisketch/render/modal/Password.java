@@ -12,7 +12,7 @@ public class Password {
     @Id
     @UUID
     private String id;
-    @Column(name="user_id")
+    @Column(name="user_id", unique = true)
     private String userId;
     @Column(name="password_hash")
     private String passwordHash;
