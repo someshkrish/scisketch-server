@@ -6,6 +6,8 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -58,4 +60,20 @@ public class AccountsController {
         
     }
 
+    @GetMapping("/details/{id}")
+    public void getAccountDetails(@PathVariable String id, HttpServletResponse response) {
+        try {
+            String accountDetails = accountsService.getAccountDetails(id);
+            response.setContentType("application/json");
+            response.getWriter().write(accountDetails);
+        } catch (Exception e) {
+            LOGGER.log(Level.SEVERE, "Exception while fetching account details: {0}", e.getMessage());
+            try {
+                response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+                response.getWriter().write("{\"status\": \"ERROR\"}");
+            } catch (IOException ioEx) {
+                LOGGER.log(Level.SEVERE, "Error writing response: {0}", ioEx.getMessage());
+            }
+        }
+    }
 }

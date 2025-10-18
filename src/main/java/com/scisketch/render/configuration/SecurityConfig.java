@@ -4,6 +4,7 @@ import java.security.KeyPair;
 import java.security.KeyStore;
 import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
+import java.util.List;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -18,12 +19,14 @@ import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
 import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
 import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.proc.SecurityContext;
+import com.scisketch.render.filter.SecurityFilter;
 
 @Configuration
 public class SecurityConfig {
@@ -38,17 +41,21 @@ public class SecurityConfig {
 
     @Value("${jwt.keystore.keypass}")
     private String keyPassword;
-
+    
+    private static final List<String> EXCLUDED_URLS = List.of("/accounts/v1/create", "accounts/v1/login", "accounts/v1/logout");
+    
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain securityFilterChain(HttpSecurity http, SecurityFilter securityFilter) throws Exception {
         http
-            .csrf(csrf -> csrf.disable()) // Disable CSRF (for APIs)
-            .formLogin(form -> form.disable()) // Disable form login and HTTP basic auth
+            .csrf(csrf -> csrf.disable())
+            .formLogin(form -> form.disable())
             .httpBasic(basic -> basic.disable())
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            .authorizeHttpRequests(auth -> auth // Allow all requests without authentication
-                .anyRequest().permitAll()
-            );
+            .authorizeHttpRequests(auth -> auth
+                .requestMatchers(EXCLUDED_URLS.toArray(String[]::new)).permitAll()
+                .anyRequest().authenticated()
+            )
+            .addFilterBefore(securityFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
     }

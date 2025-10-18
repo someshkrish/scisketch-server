@@ -51,6 +51,11 @@ public class RepositoryService {
         public Users getUserByEmail(String emailId) {
             return usersRepository.findByUserMail(emailId); 
         }
+
+        @Transactional
+        public boolean checkUserInOrg(String userId, String orgId) {
+            return usersRepository.existsByIdAndOrgId_OrgId(userId, orgId);
+        }
     }
 
     @Component

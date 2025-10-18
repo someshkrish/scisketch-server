@@ -66,4 +66,9 @@ public class AccountsService {
         }
         return status;
     }
+
+    public String getAccountDetails(String id) {
+        // Implementation for fetching account details
+        return "{\"status\": \"OK\", \"data\": {\"id\": \"" + id + "\"}}";
+    }
 }
