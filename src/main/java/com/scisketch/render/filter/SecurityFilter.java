@@ -22,32 +22,39 @@ import java.util.logging.Logger;
 public class SecurityFilter extends OncePerRequestFilter {
     private static final Logger LOGGER = Logger.getLogger(SecurityFilter.class.getName());
 
-    private static final List<String> EXCLUDED_URLS = List.of("/accounts/v1/create", "accounts/v1/login", "accounts/v1/logout");
-    
+    private static final List<String> EXCLUDED_URLS = List.of(
+            "/accounts/v1/create",
+            "/accounts/v1/login",
+            "/accounts/v1/logout",
+            "/protein/v1/",
+            "/health",
+            "/actuator/");
+
     private final JwtDecoder jwtDecoder;
-    
+
     public SecurityFilter(JwtDecoder jwtDecoder) {
         this.jwtDecoder = jwtDecoder;
     }
+
     @Override
     protected boolean shouldNotFilter(@NonNull HttpServletRequest request) throws ServletException {
         String path = request.getRequestURI();
         LOGGER.info("Request Path: " + path);
-        return EXCLUDED_URLS.contains(path);
+        return EXCLUDED_URLS.stream().anyMatch(path::startsWith);
     }
 
     @Override
     protected void doFilterInternal(@NonNull HttpServletRequest request,
-                                    @NonNull HttpServletResponse response,
-                                    @NonNull FilterChain filterChain)
+            @NonNull HttpServletResponse response,
+            @NonNull FilterChain filterChain)
             throws ServletException, IOException {
         try {
             String token = extractJwtFromCookies(request);
             if (token != null) {
                 Jwt jwt = jwtDecoder.decode(token);
                 String userId = jwt.getClaim("userId");
-                UsernamePasswordAuthenticationToken authentication =
-                        new UsernamePasswordAuthenticationToken(userId, null, List.of());
+                UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(userId,
+                        null, List.of());
                 authentication.setDetails(jwt.getClaims());
                 SecurityContextHolder.getContext().setAuthentication(authentication);
                 filterChain.doFilter(request, response);
@@ -66,7 +73,8 @@ public class SecurityFilter extends OncePerRequestFilter {
     }
 
     private String extractJwtFromCookies(HttpServletRequest request) {
-        if (request.getCookies() == null) return null;
+        if (request.getCookies() == null)
+            return null;
 
         for (Cookie cookie : request.getCookies()) {
             if ("jwt_token".equals(cookie.getName())) {

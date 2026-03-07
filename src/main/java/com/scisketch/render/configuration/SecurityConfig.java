@@ -41,21 +41,26 @@ public class SecurityConfig {
 
     @Value("${jwt.keystore.keypass}")
     private String keyPassword;
-    
-    private static final List<String> EXCLUDED_URLS = List.of("/accounts/v1/create", "accounts/v1/login", "accounts/v1/logout");
-    
+
+    private static final List<String> EXCLUDED_URLS = List.of(
+            "/accounts/v1/create",
+            "/accounts/v1/login",
+            "/accounts/v1/logout",
+            "/protein/v1/**",
+            "/health",
+            "/actuator/**");
+
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, SecurityFilter securityFilter) throws Exception {
         http
-            .csrf(csrf -> csrf.disable())
-            .formLogin(form -> form.disable())
-            .httpBasic(basic -> basic.disable())
-            .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            .authorizeHttpRequests(auth -> auth
-                .requestMatchers(EXCLUDED_URLS.toArray(String[]::new)).permitAll()
-                .anyRequest().authenticated()
-            )
-            .addFilterBefore(securityFilter, UsernamePasswordAuthenticationFilter.class);
+                .csrf(csrf -> csrf.disable())
+                .formLogin(form -> form.disable())
+                .httpBasic(basic -> basic.disable())
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(EXCLUDED_URLS.toArray(String[]::new)).permitAll()
+                        .anyRequest().authenticated())
+                .addFilterBefore(securityFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
     }
