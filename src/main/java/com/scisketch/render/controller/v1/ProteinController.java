@@ -46,6 +46,7 @@ public class ProteinController {
     }
 
     @PostMapping("/recent")
+    @org.springframework.transaction.annotation.Transactional
     public ResponseEntity<?> saveRecent(@RequestParam("pdbId") String pdbId,
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "id", required = false) String existingId,
@@ -69,18 +70,22 @@ public class ProteinController {
                 // Cleanup old files before overwriting
                 String bucket = "protein-assets";
                 s3Service.deleteFile(bucket, recent.getOriginalImageKey());
-                s3Service.deleteFile(bucket, recent.getThumbnailKey());
-                s3Service.deleteFile(bucket, recent.getIconKey());
+                if (recent.getThumbnailKey() != null)
+                    s3Service.deleteFile(bucket, recent.getThumbnailKey());
+                if (recent.getIconKey() != null)
+                    s3Service.deleteFile(bucket, recent.getIconKey());
             } else {
                 recent = new ProteinRecent();
                 recent.setUser(user);
-                recent.setPdbId(pdbId);
-                recent.setSourceType(sourceType);
-                if (sourceType == SourceType.PDB_SEARCH) {
-                    recent.setTitle(pdbMetadataService.fetchTitle(pdbId));
-                } else {
-                    recent.setTitle(pdbId); // For file uploads, pdbId is often the filename
-                }
+            }
+
+            // Always update these if provided (useful for correcting metadata on update)
+            recent.setPdbId(pdbId);
+            recent.setSourceType(sourceType);
+            if (sourceType == SourceType.PDB_SEARCH) {
+                recent.setTitle(pdbMetadataService.fetchTitle(pdbId));
+            } else {
+                recent.setTitle(pdbId); // For file uploads, pdbId is often the filename
             }
 
             String bucket = "protein-assets";
@@ -103,10 +108,16 @@ public class ProteinController {
             recent.setOriginalImageKey(key);
             recent.setStyleMetadata(styleMetadata);
             recent.setStatus(ProcessingStatus.PROCESSING);
-            recent = proteinRecentRepository.save(recent);
+
+            // saveAndFlush ensures the record is in DB before external processing fetches
+            // it
+            recent = proteinRecentRepository.saveAndFlush(recent);
 
             // Trigger synchronous processing to get cropped original back immediately
-            recent = imageProcessingService.processSynchronously(recent.getId(), key, pdbId);
+            ProteinRecent processed = imageProcessingService.processSynchronously(recent.getId(), key, pdbId);
+            if (processed != null) {
+                recent = processed;
+            }
 
             return ResponseEntity.ok(recent);
         } catch (Exception e) {
