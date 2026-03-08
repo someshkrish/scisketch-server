@@ -1,7 +1,9 @@
 package com.scisketch.render.controller;
 
 import com.scisketch.render.service.S3Service;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.core.io.InputStreamResource;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -15,16 +17,17 @@ import java.io.InputStream;
 public class S3Controller {
 
     private final S3Service s3Service;
+    private final String defaultBucket;
 
-    public S3Controller(S3Service s3Service) {
+    public S3Controller(S3Service s3Service, @Value("${s3.bucket:protein-assets}") String defaultBucket) {
         this.s3Service = s3Service;
+        this.defaultBucket = defaultBucket;
     }
 
     // Upload endpoint
     @PostMapping("/upload")
     public String upload(@RequestParam("file") MultipartFile file) {
         try {
-            String bucket = "test-bucket";
             String key = file.getOriginalFilename();
             String tempFilePath = "/tmp/" + key;
 
@@ -32,7 +35,7 @@ public class S3Controller {
             file.transferTo(new java.io.File(tempFilePath));
 
             // Upload to MinIO
-            s3Service.uploadFile(bucket, key, tempFilePath);
+            s3Service.uploadFile(defaultBucket, key, tempFilePath);
 
             return "Upload successful: " + key;
         } catch (Exception e) {
@@ -41,15 +44,17 @@ public class S3Controller {
     }
 
     // Download endpoint
-    @GetMapping("/download/{filename}")
-    public ResponseEntity<InputStreamResource> download(@PathVariable String filename) {
+    @GetMapping("/download/**")
+    public ResponseEntity<InputStreamResource> download(HttpServletRequest request) {
         try {
-            String bucket = "test-bucket";
+            String key = request.getRequestURI()
+                    .substring(request.getRequestURI().indexOf("/s3/download/") + "/s3/download/".length());
 
-            InputStream s3Stream = s3Service.downloadFile(bucket, filename);
+            InputStream s3Stream = s3Service.downloadFile(defaultBucket, key);
 
             return ResponseEntity.ok()
-                    .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"")
+                    .header(HttpHeaders.CONTENT_DISPOSITION,
+                            "inline; filename=\"" + key.substring(key.lastIndexOf('/') + 1) + "\"")
                     .contentType(MediaType.APPLICATION_OCTET_STREAM)
                     .body(new InputStreamResource(s3Stream));
         } catch (Exception e) {
@@ -57,4 +62,3 @@ public class S3Controller {
         }
     }
 }
-

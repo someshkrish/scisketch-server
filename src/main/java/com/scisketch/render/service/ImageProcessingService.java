@@ -26,39 +26,47 @@ public class ImageProcessingService {
     }
 
     @Async
-    public void processAsynchronously(String proteinRecentId, String imageKey, String pdbId) {
+    public void processAsynchronously(String proteinId, String imageKey, String pdbId) {
+        process(proteinId, imageKey, pdbId);
+    }
+
+    public ProteinRecent processSynchronously(String proteinId, String imageKey, String pdbId) {
+        return process(proteinId, imageKey, pdbId);
+    }
+
+    private ProteinRecent process(String proteinId, String imageKey, String pdbId) {
         try {
             String url = utilsUrl + "/process";
-
             Map<String, String> request = new HashMap<>();
             request.put("key", imageKey);
             request.put("pdbId", pdbId);
 
+            @SuppressWarnings("unchecked")
             Map<String, Object> response = restTemplate.postForObject(url, request, Map.class);
 
             if (response != null && "success".equals(response.get("status"))) {
-                updateProteinRecent(proteinRecentId, response);
+                return updateProteinRecent(proteinId, response);
             } else {
-                markAsFailed(proteinRecentId);
+                return markAsFailed(proteinId);
             }
         } catch (Exception e) {
-            markAsFailed(proteinRecentId);
+            return markAsFailed(proteinId);
         }
     }
 
-    private void updateProteinRecent(String id, Map<String, Object> response) {
-        repository.findById(id).ifPresent(p -> {
+    private ProteinRecent updateProteinRecent(String id, Map<String, Object> response) {
+        return repository.findById(id).map(p -> {
             p.setThumbnailKey((String) response.get("thumb_md_key"));
             p.setIconKey((String) response.get("thumb_sm_key"));
             p.setStatus(ProcessingStatus.COMPLETED);
-            repository.save(p);
-        });
+            return repository.save(p);
+        }).orElse(null);
     }
 
-    private void markAsFailed(String id) {
-        repository.findById(id).ifPresent(p -> {
+    private ProteinRecent markAsFailed(String id) {
+        return repository.findById(id).map(p -> {
             p.setStatus(ProcessingStatus.FAILED);
-            repository.save(p);
-        });
+            return repository.save(p);
+        }).orElse(null);
     }
 }

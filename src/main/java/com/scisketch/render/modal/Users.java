@@ -1,37 +1,91 @@
 package com.scisketch.render.modal;
 
-import com.scisketch.render.persistence.UUID;
-import jakarta.persistence.*;
+import jakarta.persistence.CascadeType;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.Id;
+import jakarta.persistence.OneToMany;
+import jakarta.persistence.OneToOne;
+import jakarta.persistence.PrePersist;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import jakarta.persistence.PreUpdate;
+import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 
+import java.time.LocalDateTime;
+import java.util.HashSet;
 import java.util.Set;
+import java.util.UUID;
 
 @Entity
-@Table(name="users")
+@Table(name = "users", uniqueConstraints = {
+        @UniqueConstraint(name = "uk_users_email", columnNames = "email")
+})
 public class Users {
     @Id
-    @UUID
+    @Column(nullable = false, updatable = false, length = 36)
     private String id;
-    @Column(name="user_name")
-    private String userName;
-    @Column(name="user_mail", unique = true)
-    private String userMail;
-    @ManyToOne
-    @JoinColumn(name="org_id")
-    private Organizations orgId;
 
-    @OneToMany(mappedBy = "user", cascade = CascadeType.ALL, orphanRemoval = true)
-    private Set<UserRole> userRoleSet;
-    @OneToMany(mappedBy = "user", cascade = CascadeType.ALL, orphanRemoval = true)
-    private Set<UserWorkspaceMapping> userWorkspaceMappings;
+    @Column(nullable = false, length = 320)
+    private String email;
 
-    public Users(String id, String userName, String userMail) {
-        this.id = id;
-        this.userName = userName;
-        this.userMail = userMail;
-    }
+    @Column(name = "display_name", nullable = false, length = 120)
+    private String displayName;
+
+    @Column(name = "profile_image_url")
+    private String profileImageUrl;
+
+    @Column(name = "session_version", nullable = false)
+    private Integer sessionVersion = 0;
+
+    @Column(name = "created_at", nullable = false)
+    private LocalDateTime createdAt;
+
+    @Column(name = "updated_at", nullable = false)
+    private LocalDateTime updatedAt;
+
+    @Column(name = "last_login_at")
+    private LocalDateTime lastLoginAt;
+
+    @JsonIgnore
+    @OneToOne(mappedBy = "user", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
+    private Password passwordCredential;
+
+    @JsonIgnore
+    @OneToMany(mappedBy = "user", cascade = CascadeType.ALL, orphanRemoval = true)
+    private Set<UserIdentity> identities = new HashSet<>();
 
     public Users() {
+    }
 
+    @PrePersist
+    protected void onCreate() {
+        if (id == null || id.isBlank()) {
+            id = UUID.randomUUID().toString();
+        }
+        email = normalizeEmail(email);
+        LocalDateTime now = LocalDateTime.now();
+        createdAt = now;
+        updatedAt = now;
+        if (sessionVersion == null) {
+            sessionVersion = 0;
+        }
+    }
+
+    @PreUpdate
+    protected void onUpdate() {
+        email = normalizeEmail(email);
+        updatedAt = LocalDateTime.now();
+    }
+
+    private String normalizeEmail(String value) {
+        return value == null ? null : value.trim().toLowerCase();
+    }
+
+    public void addIdentity(UserIdentity identity) {
+        identities.add(identity);
+        identity.setUser(this);
     }
 
     public String getId() {
@@ -42,27 +96,75 @@ public class Users {
         this.id = id;
     }
 
-    public String getUserName() {
-        return userName;
+    public String getEmail() {
+        return email;
     }
 
-    public void setUserName(String userName) {
-        this.userName = userName;
+    public void setEmail(String email) {
+        this.email = normalizeEmail(email);
     }
 
-    public String getUserMail() {
-        return userMail;
+    public String getDisplayName() {
+        return displayName;
     }
 
-    public void setUserMail(String userMail) {
-        this.userMail = userMail;
+    public void setDisplayName(String displayName) {
+        this.displayName = displayName;
     }
 
-    public Organizations getOrgId() {
-        return orgId;
+    public String getProfileImageUrl() {
+        return profileImageUrl;
     }
 
-    public void setOrgId(Organizations orgId) {
-        this.orgId = orgId;
+    public void setProfileImageUrl(String profileImageUrl) {
+        this.profileImageUrl = profileImageUrl;
+    }
+
+    public Integer getSessionVersion() {
+        return sessionVersion;
+    }
+
+    public void setSessionVersion(Integer sessionVersion) {
+        this.sessionVersion = sessionVersion;
+    }
+
+    public LocalDateTime getCreatedAt() {
+        return createdAt;
+    }
+
+    public void setCreatedAt(LocalDateTime createdAt) {
+        this.createdAt = createdAt;
+    }
+
+    public LocalDateTime getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void setUpdatedAt(LocalDateTime updatedAt) {
+        this.updatedAt = updatedAt;
+    }
+
+    public LocalDateTime getLastLoginAt() {
+        return lastLoginAt;
+    }
+
+    public void setLastLoginAt(LocalDateTime lastLoginAt) {
+        this.lastLoginAt = lastLoginAt;
+    }
+
+    public Password getPasswordCredential() {
+        return passwordCredential;
+    }
+
+    public void setPasswordCredential(Password passwordCredential) {
+        this.passwordCredential = passwordCredential;
+    }
+
+    public Set<UserIdentity> getIdentities() {
+        return identities;
+    }
+
+    public void setIdentities(Set<UserIdentity> identities) {
+        this.identities = identities;
     }
 }

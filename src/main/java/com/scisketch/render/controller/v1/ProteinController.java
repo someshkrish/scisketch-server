@@ -7,15 +7,19 @@ import com.scisketch.render.repository.ProteinRecentRepository;
 import com.scisketch.render.repository.UsersRepository;
 import com.scisketch.render.service.ImageProcessingService;
 import com.scisketch.render.service.S3Service;
+import com.scisketch.render.service.PdbMetadataService;
+import com.scisketch.render.modal.SourceType;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.io.File;
-import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.logging.Logger;
 
 @RestController
@@ -27,59 +31,117 @@ public class ProteinController {
     private final UsersRepository usersRepository;
     private final S3Service s3Service;
     private final ImageProcessingService imageProcessingService;
+    private final PdbMetadataService pdbMetadataService;
 
     public ProteinController(ProteinRecentRepository proteinRecentRepository,
             UsersRepository usersRepository,
             S3Service s3Service,
-            ImageProcessingService imageProcessingService) {
+            ImageProcessingService imageProcessingService,
+            PdbMetadataService pdbMetadataService) {
         this.proteinRecentRepository = proteinRecentRepository;
         this.usersRepository = usersRepository;
         this.s3Service = s3Service;
         this.imageProcessingService = imageProcessingService;
+        this.pdbMetadataService = pdbMetadataService;
     }
 
     @PostMapping("/recent")
     public ResponseEntity<?> saveRecent(@RequestParam("pdbId") String pdbId,
             @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "id", required = false) String existingId,
+            @RequestParam(value = "styleMetadata", required = false) String styleMetadata,
+            @RequestParam(value = "sourceType", defaultValue = "PDB_SEARCH") SourceType sourceType,
+            @RequestParam(value = "pdbFile", required = false) MultipartFile pdbFile,
             @AuthenticationPrincipal String userId) {
         try {
-            if (userId == null || "anonymousUser".equals(userId))
-                userId = "guest-user-id";
-            LOGGER.info("Saving recent protein for user: " + userId + ", pdbId: " + pdbId);
+            LOGGER.info("Saving recent protein: " + pdbId + " (Overwrite: " + existingId + ")");
 
-            String finalUserId = userId;
-            Users user = usersRepository.findById(userId).orElseGet(() -> {
-                try {
-                    Users guest = new Users(finalUserId, "Guest User", "guest@example.com");
-                    return usersRepository.save(guest);
-                } catch (Exception e) {
-                    // If concurrent save failed, it should exist now
-                    return usersRepository.findById(finalUserId)
-                            .orElseThrow(() -> new RuntimeException("Failed to get guest user"));
+            Users user = usersRepository.findById(userId)
+                    .orElseThrow(() -> new ResponseStatusException(org.springframework.http.HttpStatus.UNAUTHORIZED,
+                            "User not found"));
+
+            ProteinRecent recent;
+            if (existingId != null && !existingId.isBlank()) {
+                recent = proteinRecentRepository.findById(existingId)
+                        .orElseThrow(() -> new ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND,
+                                "Existing protein not found"));
+
+                // Cleanup old files before overwriting
+                String bucket = "protein-assets";
+                s3Service.deleteFile(bucket, recent.getOriginalImageKey());
+                s3Service.deleteFile(bucket, recent.getThumbnailKey());
+                s3Service.deleteFile(bucket, recent.getIconKey());
+            } else {
+                recent = new ProteinRecent();
+                recent.setUser(user);
+                recent.setPdbId(pdbId);
+                recent.setSourceType(sourceType);
+                if (sourceType == SourceType.PDB_SEARCH) {
+                    recent.setTitle(pdbMetadataService.fetchTitle(pdbId));
+                } else {
+                    recent.setTitle(pdbId); // For file uploads, pdbId is often the filename
                 }
-            });
+            }
+
             String bucket = "protein-assets";
             String key = "original/" + System.currentTimeMillis() + "_" + file.getOriginalFilename();
             String tempFilePath = "/tmp/" + file.getOriginalFilename();
 
-            // Save temporarily and upload
+            // Save temporarily and upload original image
             file.transferTo(new File(tempFilePath));
             s3Service.uploadFile(bucket, key, tempFilePath);
 
-            // Create record
-            ProteinRecent recent = new ProteinRecent();
-            recent.setPdbId(pdbId);
+            // Handle PDB File upload if provided
+            if (pdbFile != null && !pdbFile.isEmpty()) {
+                String pdbKey = "pdb/" + System.currentTimeMillis() + "_" + pdbFile.getOriginalFilename();
+                String tempPdbPath = "/tmp/" + pdbFile.getOriginalFilename();
+                pdbFile.transferTo(new File(tempPdbPath));
+                s3Service.uploadFile(bucket, pdbKey, tempPdbPath);
+                recent.setPdbFileKey(pdbKey);
+            }
+
             recent.setOriginalImageKey(key);
+            recent.setStyleMetadata(styleMetadata);
             recent.setStatus(ProcessingStatus.PROCESSING);
-            recent.setUser(user);
             recent = proteinRecentRepository.save(recent);
 
-            // Trigger async processing
-            imageProcessingService.processAsynchronously(recent.getId(), key, pdbId);
+            // Trigger synchronous processing to get cropped original back immediately
+            recent = imageProcessingService.processSynchronously(recent.getId(), key, pdbId);
 
-            return ResponseEntity.ok(Map.of("id", recent.getId(), "status", recent.getStatus()));
+            return ResponseEntity.ok(recent);
         } catch (Exception e) {
-            LOGGER.severe("Failed to save recent protein: " + e.getMessage());
+            LOGGER.severe("Failed to save protein: " + e.getMessage());
+            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    @DeleteMapping("/recent/{id}")
+    public ResponseEntity<?> deleteRecent(@PathVariable String id, @AuthenticationPrincipal String userId) {
+        try {
+            ProteinRecent recent = proteinRecentRepository.findById(id)
+                    .orElseThrow(() -> new ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND,
+                            "Protein not found"));
+
+            // Verification: ensure user owns this protein
+            if (!recent.getUser().getId().equals(userId)) {
+                return ResponseEntity.status(org.springframework.http.HttpStatus.FORBIDDEN).build();
+            }
+
+            // Cleanup S3
+            String bucket = "protein-assets";
+            s3Service.deleteFile(bucket, recent.getOriginalImageKey());
+            s3Service.deleteFile(bucket, recent.getThumbnailKey());
+            s3Service.deleteFile(bucket, recent.getIconKey());
+            if (recent.getPdbFileKey() != null) {
+                s3Service.deleteFile(bucket, recent.getPdbFileKey());
+            }
+
+            // Delete from DB
+            proteinRecentRepository.delete(recent);
+
+            return ResponseEntity.noContent().build();
+        } catch (Exception e) {
+            LOGGER.severe("Failed to delete protein: " + e.getMessage());
             return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
         }
     }
@@ -91,22 +153,21 @@ public class ProteinController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
-    @GetMapping("/recent")
-    public ResponseEntity<List<ProteinRecent>> getRecents(@AuthenticationPrincipal String userId) {
-        if (userId == null || "anonymousUser".equals(userId))
-            userId = "guest-user-id";
+    @GetMapping("/list")
+    public ResponseEntity<Page<ProteinRecent>> getProteinStructures(
+            @AuthenticationPrincipal String userId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) SourceType sourceType) {
+        Users user = usersRepository.findById(userId)
+                .orElseThrow(() -> new ResponseStatusException(org.springframework.http.HttpStatus.UNAUTHORIZED,
+                        "User not found"));
 
-        String finalUserId = userId;
-        Users user = usersRepository.findById(userId).orElseGet(() -> {
-            try {
-                Users guest = new Users(finalUserId, "Guest User", "guest@example.com");
-                return usersRepository.save(guest);
-            } catch (Exception e) {
-                return usersRepository.findById(finalUserId)
-                        .orElseThrow(() -> new RuntimeException("Failed to get guest user"));
-            }
-        });
-
-        return ResponseEntity.ok(proteinRecentRepository.findByUserOrderByCreatedAtDesc(user));
+        Pageable pageable = PageRequest.of(page, size);
+        if (sourceType != null) {
+            return ResponseEntity.ok(
+                    proteinRecentRepository.findByUserAndSourceTypeOrderByCreatedAtDesc(user, sourceType, pageable));
+        }
+        return ResponseEntity.ok(proteinRecentRepository.findByUserOrderByCreatedAtDesc(user, pageable));
     }
 }

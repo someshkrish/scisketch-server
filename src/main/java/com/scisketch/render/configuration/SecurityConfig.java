@@ -4,7 +4,6 @@ import java.security.KeyPair;
 import java.security.KeyStore;
 import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
-import java.util.List;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -42,14 +41,6 @@ public class SecurityConfig {
     @Value("${jwt.keystore.keypass}")
     private String keyPassword;
 
-    private static final List<String> EXCLUDED_URLS = List.of(
-            "/accounts/v1/create",
-            "/accounts/v1/login",
-            "/accounts/v1/logout",
-            "/protein/v1/**",
-            "/health",
-            "/actuator/**");
-
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, SecurityFilter securityFilter) throws Exception {
         http
@@ -58,7 +49,16 @@ public class SecurityConfig {
                 .httpBasic(basic -> basic.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(EXCLUDED_URLS.toArray(String[]::new)).permitAll()
+                        .requestMatchers(
+                                "/accounts/v1/create",
+                                "/auth/v1/login",
+                                "/auth/v1/logout",
+                                "/auth/v1/providers",
+                                "/auth/v1/oauth/**",
+                                "/health",
+                                "/actuator/**",
+                                "/error")
+                        .permitAll()
                         .anyRequest().authenticated())
                 .addFilterBefore(securityFilter, UsernamePasswordAuthenticationFilter.class);
 

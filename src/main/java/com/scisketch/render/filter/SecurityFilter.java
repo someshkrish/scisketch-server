@@ -1,17 +1,20 @@
 package com.scisketch.render.filter;
 
+import com.scisketch.render.modal.Users;
+import com.scisketch.render.repository.UsersRepository;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtException;
-import org.springframework.stereotype.Component;
 import org.springframework.lang.NonNull;
+import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
@@ -24,16 +27,20 @@ public class SecurityFilter extends OncePerRequestFilter {
 
     private static final List<String> EXCLUDED_URLS = List.of(
             "/accounts/v1/create",
-            "/accounts/v1/login",
-            "/accounts/v1/logout",
-            "/protein/v1/",
+            "/auth/v1/login",
+            "/auth/v1/logout",
+            "/auth/v1/providers",
+            "/auth/v1/oauth/",
             "/health",
-            "/actuator/");
+            "/actuator/",
+            "/error");
 
     private final JwtDecoder jwtDecoder;
+    private final UsersRepository usersRepository;
 
-    public SecurityFilter(JwtDecoder jwtDecoder) {
+    public SecurityFilter(JwtDecoder jwtDecoder, UsersRepository usersRepository) {
         this.jwtDecoder = jwtDecoder;
+        this.usersRepository = usersRepository;
     }
 
     @Override
@@ -53,23 +60,44 @@ public class SecurityFilter extends OncePerRequestFilter {
             if (token != null) {
                 Jwt jwt = jwtDecoder.decode(token);
                 String userId = jwt.getClaim("userId");
-                UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(userId,
-                        null, List.of());
+                Integer tokenSessionVersion = readSessionVersion(jwt);
+                Users user = usersRepository.findById(userId)
+                        .orElseThrow(() -> new JwtException("User not found"));
+
+                if (!user.getSessionVersion().equals(tokenSessionVersion)) {
+                    throw new JwtException("Session has been revoked");
+                }
+
+                UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
+                        userId,
+                        null,
+                        List.of(new SimpleGrantedAuthority("ROLE_USER")));
                 authentication.setDetails(jwt.getClaims());
                 SecurityContextHolder.getContext().setAuthentication(authentication);
                 filterChain.doFilter(request, response);
             } else {
-                LOGGER.warning("No JWT token found in cookies.");
-                response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-                response.getWriter().write("{\"error\": \"Unauthorized: No token provided.\"}");
+                writeUnauthorized(response, "Unauthorized: No token provided.");
             }
         } catch (JwtException e) {
             LOGGER.warning("JWT validation failed: " + e.getMessage());
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.getWriter().write("{\"error\": \"Unauthorized: Invalid or expired token.\"}");
+            writeUnauthorized(response, "Unauthorized: Invalid or expired token.");
         } finally {
             SecurityContextHolder.clearContext();
         }
+    }
+
+    private Integer readSessionVersion(Jwt jwt) {
+        Object rawValue = jwt.getClaims().get("sessionVersion");
+        if (rawValue instanceof Number number) {
+            return number.intValue();
+        }
+        throw new JwtException("Invalid session version");
+    }
+
+    private void writeUnauthorized(HttpServletResponse response, String message) throws IOException {
+        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        response.setContentType("application/json");
+        response.getWriter().write("{\"error\":\"" + message + "\"}");
     }
 
     private String extractJwtFromCookies(HttpServletRequest request) {

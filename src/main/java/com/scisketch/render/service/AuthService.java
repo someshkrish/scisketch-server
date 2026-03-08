@@ -1,89 +1,167 @@
 package com.scisketch.render.service;
 
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
-import java.util.Map;
-import java.util.logging.Level;
-import java.util.logging.Logger;
-
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
+import com.scisketch.render.modal.AuthProvider;
+import com.scisketch.render.modal.Password;
+import com.scisketch.render.modal.UserIdentity;
+import com.scisketch.render.modal.Users;
+import com.scisketch.render.repository.PasswordRepository;
+import com.scisketch.render.repository.UserIdentityRepository;
+import com.scisketch.render.repository.UsersRepository;
+import jakarta.transaction.Transactional;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.oauth2.jwt.JwtClaimsSet;
-import org.springframework.security.oauth2.jwt.JwtEncoder;
-import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.stereotype.Service;
 
-import com.scisketch.render.modal.Organizations;
-import com.scisketch.render.modal.Users;
-import com.scisketch.render.service.RepositoryService.OrganizationsRepositoryService;
-import com.scisketch.render.service.RepositoryService.PasswordRepositoryService;
-import com.scisketch.render.service.RepositoryService.UsersRepositoryService;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Locale;
 
 @Service
 public class AuthService {
-    private static final Logger LOGGER = Logger.getLogger(AuthService.class.getName());
-    
+    private final UsersRepository usersRepository;
+    private final PasswordRepository passwordRepository;
+    private final UserIdentityRepository userIdentityRepository;
     private final PasswordEncoder passwordEncoder;
-    private final OrganizationsRepositoryService orgService;
-    private final PasswordRepositoryService passwordService;
-    private final UsersRepositoryService userService;
-    private final JwtEncoder jwtEncoder;
+    private final JwtCookieService jwtCookieService;
 
-    public AuthService(PasswordEncoder bCryptPasswordEncoder, OrganizationsRepositoryService orgService, PasswordRepositoryService passwordService, UsersRepositoryService userService, JwtEncoder jwtEncoder) {
-        this.passwordEncoder = bCryptPasswordEncoder;
-        this.orgService = orgService;
-        this.passwordService = passwordService;
-        this.userService = userService;
-        this.jwtEncoder = jwtEncoder;
+    public AuthService(
+            UsersRepository usersRepository,
+            PasswordRepository passwordRepository,
+            UserIdentityRepository userIdentityRepository,
+            PasswordEncoder passwordEncoder,
+            JwtCookieService jwtCookieService) {
+        this.usersRepository = usersRepository;
+        this.passwordRepository = passwordRepository;
+        this.userIdentityRepository = userIdentityRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.jwtCookieService = jwtCookieService;
     }
 
-    public ResponseEntity<?> login(Map<String, Object> loginParams) {
-        try {
-        String emailId = (String) loginParams.get("emailId");
-        String password = (String) loginParams.get("password");
-
-        // Fetch user
-        Users user = userService.getUserByEmail(emailId);
-        if (user == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body(Map.of("error", "Invalid email or password"));
+    @Transactional
+    public AuthSession registerManualAccount(String displayName, String email, String rawPassword) {
+        String normalizedEmail = normalizeEmail(email);
+        if (usersRepository.existsByEmailIgnoreCase(normalizedEmail)) {
+            throw new IllegalArgumentException("An account already exists for this email.");
         }
 
-        // Validate password
-        String storedEncodedPassword = passwordService.getPasswordByUserId(user.getId());
-        if (!passwordEncoder.matches(password, storedEncodedPassword)) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body(Map.of("error", "Invalid email or password"));
-        }
+        Users user = new Users();
+        user.setDisplayName(blankToFallback(displayName, normalizedEmail));
+        user.setEmail(normalizedEmail);
+        user = usersRepository.save(user);
 
-        // Fetch org details
-        Organizations org = orgService.getOrganizationById(user.getOrgId().getOrgId());
+        Password password = new Password();
+        password.setUser(user);
+        password.setPasswordHash(passwordEncoder.encode(rawPassword));
+        passwordRepository.save(password);
 
-        // Generate JWT
-        Instant now = Instant.now();
-        JwtClaimsSet claims = JwtClaimsSet.builder()
-                .issuer("https://auth.scisketch.com")
-                .issuedAt(now)
-                .expiresAt(now.plus(1, ChronoUnit.HOURS))
-                .subject(user.getUserName())
-                .claim("orgId", org.getOrgId())
-                .claim("userId", user.getId())
-                .claim("email", emailId)
-                .build();
+        UserIdentity identity = new UserIdentity();
+        identity.setUser(user);
+        identity.setProvider(AuthProvider.MANUAL);
+        identity.setProviderUserId(normalizedEmail);
+        identity.setProviderEmail(normalizedEmail);
+        identity.setLastLoginAt(LocalDateTime.now());
+        userIdentityRepository.save(identity);
 
-        String token = jwtEncoder.encode(JwtEncoderParameters.from(claims)).getTokenValue();
+        user.setLastLoginAt(LocalDateTime.now());
+        usersRepository.save(user);
 
-        // Return success
-        return ResponseEntity.ok(Map.of(
-                "message", "Login successful",
-                "token", token
-        ));
-
-    } catch (Exception e) {
-        LOGGER.log(Level.SEVERE, "Exception during login: {0}", e.getMessage());
-        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                .body(Map.of("error", "Internal server error"));
+        return issueSession(user);
     }
-    }   
+
+    @Transactional
+    public AuthSession login(String email, String rawPassword) {
+        String normalizedEmail = normalizeEmail(email);
+        Users user = usersRepository.findByEmailIgnoreCase(normalizedEmail)
+                .orElseThrow(() -> new IllegalArgumentException("Invalid email or password."));
+
+        Password password = passwordRepository.findById(user.getId())
+                .orElseThrow(() -> new IllegalArgumentException("Invalid email or password."));
+
+        if (!passwordEncoder.matches(rawPassword, password.getPasswordHash())) {
+            throw new IllegalArgumentException("Invalid email or password.");
+        }
+
+        touchLogin(user, AuthProvider.MANUAL, normalizedEmail);
+        return issueSession(user);
+    }
+
+    @Transactional
+    public void logout(String userId) {
+        usersRepository.findById(userId).ifPresent(user -> {
+            user.setSessionVersion(user.getSessionVersion() + 1);
+            usersRepository.save(user);
+        });
+    }
+
+    @Transactional
+    public AuthProfile getProfile(String userId) {
+        Users user = usersRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("User not found."));
+        return buildProfile(user);
+    }
+
+    private AuthSession issueSession(Users user) {
+        List<AuthProvider> providers = userIdentityRepository.findByUserOrderByCreatedAtAsc(user)
+                .stream()
+                .map(UserIdentity::getProvider)
+                .distinct()
+                .toList();
+
+        String token = jwtCookieService.createToken(user, providers);
+        return new AuthSession(token, buildProfile(user));
+    }
+
+    private AuthProfile buildProfile(Users user) {
+        List<String> providers = userIdentityRepository.findByUserOrderByCreatedAtAsc(user)
+                .stream()
+                .map(UserIdentity::getProvider)
+                .distinct()
+                .map(Enum::name)
+                .toList();
+
+        return new AuthProfile(
+                user.getId(),
+                user.getDisplayName(),
+                user.getEmail(),
+                user.getProfileImageUrl(),
+                providers
+        );
+    }
+
+    private void touchLogin(Users user, AuthProvider provider, String providerUserId) {
+        LocalDateTime now = LocalDateTime.now();
+        user.setLastLoginAt(now);
+        usersRepository.save(user);
+
+        userIdentityRepository.findByProviderAndProviderUserId(provider, providerUserId)
+                .ifPresent(identity -> {
+                    identity.setLastLoginAt(now);
+                    userIdentityRepository.save(identity);
+                });
+    }
+
+    private String normalizeEmail(String email) {
+        if (email == null || email.isBlank()) {
+            throw new IllegalArgumentException("Email is required.");
+        }
+        return email.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private String blankToFallback(String displayName, String email) {
+        if (displayName != null && !displayName.isBlank()) {
+            return displayName.trim();
+        }
+        int split = email.indexOf('@');
+        return split > 0 ? email.substring(0, split) : email;
+    }
+
+    public record AuthSession(String token, AuthProfile profile) {
+    }
+
+    public record AuthProfile(
+            String id,
+            String displayName,
+            String email,
+            String avatarUrl,
+            List<String> providers) {
+    }
 }

@@ -1,14 +1,26 @@
 package com.scisketch.render.modal;
 
-import com.scisketch.render.persistence.UUID;
-import jakarta.persistence.*;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.FetchType;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.PrePersist;
+import jakarta.persistence.PreUpdate;
+import jakarta.persistence.Table;
+
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 @Entity
 @Table(name = "protein_recent")
 public class ProteinRecent {
     @Id
-    @UUID
+    @Column(nullable = false, updatable = false, length = 36)
     private String id;
 
     @Column(name = "pdb_id", nullable = false)
@@ -23,10 +35,24 @@ public class ProteinRecent {
     @Column(name = "icon_key")
     private String iconKey;
 
+    @Column(length = 500)
+    private String title;
+
+    @Column(name = "pdb_description", length = 2000)
+    private String pdbDescription;
+
     @Enumerated(EnumType.STRING)
-    @Column(name = "status", nullable = false)
+    @Column(name = "source_type", nullable = false)
+    private SourceType sourceType;
+
+    @Column(name = "pdb_file_key")
+    private String pdbFileKey;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
     private ProcessingStatus status;
 
+    @JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id", nullable = false)
     private Users user;
@@ -37,14 +63,20 @@ public class ProteinRecent {
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
 
-    public ProteinRecent() {
-    }
+    @Column(name = "style_metadata", length = 2000)
+    private String styleMetadata;
 
     @PrePersist
     protected void onCreate() {
+        if (id == null || id.isBlank()) {
+            id = UUID.randomUUID().toString();
+        }
         createdAt = LocalDateTime.now();
         if (status == null) {
             status = ProcessingStatus.PENDING;
+        }
+        if (sourceType == null) {
+            sourceType = SourceType.PDB_SEARCH;
         }
     }
 
@@ -53,7 +85,6 @@ public class ProteinRecent {
         updatedAt = LocalDateTime.now();
     }
 
-    // Getters and Setters
     public String getId() {
         return id;
     }
@@ -102,6 +133,22 @@ public class ProteinRecent {
         this.status = status;
     }
 
+    public String getTitle() {
+        return title;
+    }
+
+    public void setTitle(String title) {
+        this.title = title;
+    }
+
+    public String getPdbDescription() {
+        return pdbDescription;
+    }
+
+    public void setPdbDescription(String pdbDescription) {
+        this.pdbDescription = pdbDescription;
+    }
+
     public Users getUser() {
         return user;
     }
@@ -124,5 +171,29 @@ public class ProteinRecent {
 
     public void setUpdatedAt(LocalDateTime updatedAt) {
         this.updatedAt = updatedAt;
+    }
+
+    public String getStyleMetadata() {
+        return styleMetadata;
+    }
+
+    public void setStyleMetadata(String styleMetadata) {
+        this.styleMetadata = styleMetadata;
+    }
+
+    public SourceType getSourceType() {
+        return sourceType;
+    }
+
+    public void setSourceType(SourceType sourceType) {
+        this.sourceType = sourceType;
+    }
+
+    public String getPdbFileKey() {
+        return pdbFileKey;
+    }
+
+    public void setPdbFileKey(String pdbFileKey) {
+        this.pdbFileKey = pdbFileKey;
     }
 }
