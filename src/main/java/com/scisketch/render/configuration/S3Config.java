@@ -1,5 +1,6 @@
 package com.scisketch.render.configuration;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
@@ -12,21 +13,26 @@ import java.net.URI;
 
 @Configuration
 public class S3Config {
+        @Value("${s3.endpoint:http://localhost:9000}")
+        private String s3Endpoint;
 
-    @Bean
-    public S3Client s3Client() {
-        return S3Client.builder()
-                .endpointOverride(URI.create("http://localhost:9000"))  // MinIO endpoint
-                .credentialsProvider(
-                        StaticCredentialsProvider.create(
-                                AwsBasicCredentials.create("minioadmin", "minioadmin")
-                        )
-                )
-                .region(Region.US_EAST_1)  // Region is arbitrary for MinIO
-                .serviceConfiguration(S3Configuration.builder()
-                        .pathStyleAccessEnabled(true)  // Important for MinIO
-                        .build())
-                .build();
-    }
+        @Value("${s3.access.key:minioadmin}")
+        private String s3AccessKey;
+
+        @Value("${s3.secret.key:minioadmin}")
+        private String s3SecretKey;
+
+        @Bean
+        public S3Client s3Client() {
+                return S3Client.builder()
+                                .endpointOverride(URI.create(s3Endpoint))
+                                .credentialsProvider(
+                                                StaticCredentialsProvider.create(
+                                                                AwsBasicCredentials.create(s3AccessKey, s3SecretKey)))
+                                .region(Region.US_EAST_1)
+                                .serviceConfiguration(S3Configuration.builder()
+                                                .pathStyleAccessEnabled(true)
+                                                .build())
+                                .build();
+        }
 }
-

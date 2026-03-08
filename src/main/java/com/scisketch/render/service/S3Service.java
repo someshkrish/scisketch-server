@@ -24,7 +24,8 @@ public class S3Service {
         // Ensure bucket exists
         try {
             s3Client.createBucket(b -> b.bucket(bucketName));
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+        }
 
         PutObjectRequest putObjectRequest = PutObjectRequest.builder()
                 .bucket(bucketName)
@@ -39,11 +40,19 @@ public class S3Service {
                 GetObjectRequest.builder()
                         .bucket(bucketName)
                         .key(key)
-                        .build()
-        );
+                        .build());
 
         return object;
     }
+
+    public void deleteFile(String bucketName, String key) {
+        if (key == null || key.isBlank())
+            return;
+        software.amazon.awssdk.services.s3.model.DeleteObjectRequest deleteObjectRequest = software.amazon.awssdk.services.s3.model.DeleteObjectRequest
+                .builder()
+                .bucket(bucketName)
+                .key(key)
+                .build();
+        s3Client.deleteObject(deleteObjectRequest);
+    }
 }
-
-

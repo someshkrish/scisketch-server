@@ -4,6 +4,7 @@ build/
 
 # IDEs
 .idea/
+.vscode/
 *.iml
 *.ipr
 *.iws
@@ -17,3 +18,6 @@ Thumbs.db
 
 # Spring Boot
 *.pid
+
+# key store files
+*.jks
