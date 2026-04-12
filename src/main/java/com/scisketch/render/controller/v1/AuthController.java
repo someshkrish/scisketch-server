@@ -32,9 +32,6 @@ public class AuthController {
     @Value("${auth.oauth.microsoft.url:}")
     private String microsoftOauthUrl;
 
-    @Value("${auth.oauth.zoho.url:}")
-    private String zohoOauthUrl;
-
     public AuthController(AuthService authService, JwtCookieService jwtCookieService) {
         this.authService = authService;
         this.jwtCookieService = jwtCookieService;
@@ -79,7 +76,6 @@ public class AuthController {
         providers.put("manual", Map.of("enabled", true));
         providers.put("google", Map.of("enabled", isConfigured(googleOauthUrl)));
         providers.put("microsoft", Map.of("enabled", isConfigured(microsoftOauthUrl)));
-        providers.put("zoho", Map.of("enabled", isConfigured(zohoOauthUrl)));
         return Map.of("providers", providers);
     }
 
@@ -88,7 +84,6 @@ public class AuthController {
         String destination = switch (provider.toLowerCase()) {
             case "google" -> googleOauthUrl;
             case "microsoft" -> microsoftOauthUrl;
-            case "zoho" -> zohoOauthUrl;
             default -> null;
         };
 

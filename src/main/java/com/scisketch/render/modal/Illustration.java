@@ -33,6 +33,9 @@ public class Illustration {
     @Column(name = "s3_key")
     private String s3Key;
 
+    @Column(name = "thumbnail_key")
+    private String thumbnailKey;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
@@ -108,5 +111,13 @@ public class Illustration {
 
     public void setUpdatedAt(LocalDateTime updatedAt) {
         this.updatedAt = updatedAt;
+    }
+
+    public String getThumbnailKey() {
+        return thumbnailKey;
+    }
+
+    public void setThumbnailKey(String thumbnailKey) {
+        this.thumbnailKey = thumbnailKey;
     }
 }

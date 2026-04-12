@@ -4,6 +4,7 @@ import org.springframework.stereotype.Service;
 import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
@@ -20,19 +21,38 @@ public class S3Service {
         this.s3Client = s3Client;
     }
 
-    public void uploadFile(String bucketName, String key, String localFilePath) {
-        // Ensure bucket exists
+    private void ensureBucket(String bucketName) {
         try {
             s3Client.createBucket(b -> b.bucket(bucketName));
         } catch (Exception ignored) {
+            // bucket already exists — safe to ignore
         }
+    }
 
-        PutObjectRequest putObjectRequest = PutObjectRequest.builder()
+    /** Upload a local file to S3. */
+    public void uploadFile(String bucketName, String key, String localFilePath) {
+        ensureBucket(bucketName);
+        PutObjectRequest req = PutObjectRequest.builder()
                 .bucket(bucketName)
                 .key(key)
+                .contentType("application/octet-stream")
                 .build();
+        s3Client.putObject(req, RequestBody.fromFile(Paths.get(localFilePath)));
+    }
 
-        s3Client.putObject(putObjectRequest, RequestBody.fromFile(Paths.get(localFilePath)));
+    /**
+     * Upload raw bytes to S3 — used for scene-graph JSON blobs that are
+     * already in memory and don't need a temp file.
+     */
+    public void uploadBytes(String bucketName, String key, byte[] data, String contentType) {
+        ensureBucket(bucketName);
+        PutObjectRequest req = PutObjectRequest.builder()
+                .bucket(bucketName)
+                .key(key)
+                .contentType(contentType)
+                .contentLength((long) data.length)
+                .build();
+        s3Client.putObject(req, RequestBody.fromBytes(data));
     }
 
     public InputStream downloadFile(String bucketName, String key) {
@@ -41,18 +61,14 @@ public class S3Service {
                         .bucket(bucketName)
                         .key(key)
                         .build());
-
         return object;
     }
 
     public void deleteFile(String bucketName, String key) {
-        if (key == null || key.isBlank())
-            return;
-        software.amazon.awssdk.services.s3.model.DeleteObjectRequest deleteObjectRequest = software.amazon.awssdk.services.s3.model.DeleteObjectRequest
-                .builder()
+        if (key == null || key.isBlank()) return;
+        s3Client.deleteObject(DeleteObjectRequest.builder()
                 .bucket(bucketName)
                 .key(key)
-                .build();
-        s3Client.deleteObject(deleteObjectRequest);
+                .build());
     }
 }
