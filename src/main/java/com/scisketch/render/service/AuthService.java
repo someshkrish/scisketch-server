@@ -68,6 +68,55 @@ public class AuthService {
     }
 
     @Transactional
+    public AuthSession providerLogin(String email, String displayName, String providerUserId, String providerStr, String avatarUrl) {
+        String normalizedEmail = normalizeEmail(email);
+        AuthProvider provider;
+        try {
+            provider = AuthProvider.valueOf(providerStr.toUpperCase());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Invalid auth provider.");
+        }
+
+        Users user = usersRepository.findByEmailIgnoreCase(normalizedEmail).orElse(null);
+
+        if (user == null) {
+            user = new Users();
+            user.setDisplayName(blankToFallback(displayName, normalizedEmail));
+            user.setEmail(normalizedEmail);
+            user.setProfileImageUrl(avatarUrl);
+            user = usersRepository.save(user);
+
+            UserIdentity identity = new UserIdentity();
+            identity.setUser(user);
+            identity.setProvider(provider);
+            identity.setProviderUserId(providerUserId);
+            identity.setProviderEmail(normalizedEmail);
+            identity.setLastLoginAt(LocalDateTime.now());
+            userIdentityRepository.save(identity);
+        } else {
+            // Check if identity linked
+            boolean linked = userIdentityRepository.findByProviderAndProviderUserId(provider, providerUserId).isPresent();
+            if (!linked) {
+                UserIdentity identity = new UserIdentity();
+                identity.setUser(user);
+                identity.setProvider(provider);
+                identity.setProviderUserId(providerUserId);
+                identity.setProviderEmail(normalizedEmail);
+                identity.setLastLoginAt(LocalDateTime.now());
+                userIdentityRepository.save(identity);
+            }
+            // Update avatar if missing
+            if ((user.getProfileImageUrl() == null || user.getProfileImageUrl().isBlank()) && avatarUrl != null) {
+                user.setProfileImageUrl(avatarUrl);
+                usersRepository.save(user);
+            }
+        }
+
+        touchLogin(user, provider, providerUserId);
+        return issueSession(user);
+    }
+
+    @Transactional
     public AuthSession login(String email, String rawPassword) {
         String normalizedEmail = normalizeEmail(email);
         Users user = usersRepository.findByEmailIgnoreCase(normalizedEmail)
