@@ -21,3 +21,4 @@ Thumbs.db
 
 # key store files
 *.jks
+.env
