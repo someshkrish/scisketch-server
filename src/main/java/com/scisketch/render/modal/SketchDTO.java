@@ -3,23 +3,24 @@ package com.scisketch.render.modal;
 import java.time.LocalDateTime;
 
 /**
- * API response shape for a single Illustration.
+ * API response shape for a single Sketch (Illustration, Graph, or Poster).
  * thumbnailUrl / sceneGraphUrl are derived server-side from the s3Key so the
  * client never has to construct S3 paths itself.
  */
-public record IllustrationDTO(
+public record SketchDTO(
         String id,
         String name,
         String description,
         String s3Key,
         String thumbnailUrl,
         String sceneGraphUrl,
+        Integer type,
         LocalDateTime createdAt,
         LocalDateTime updatedAt
 ) {
-    public static IllustrationDTO from(Illustration illustration, String apiBasePath) {
-        String sceneKey = illustration.getS3Key();
-        String thumbKey = illustration.getThumbnailKey();
+    public static SketchDTO from(Sketch sketch, String apiBasePath) {
+        String sceneKey = sketch.getS3Key();
+        String thumbKey = sketch.getThumbnailKey();
 
         String sceneGraphUrl = (sceneKey != null && !sceneKey.isBlank())
                 ? apiBasePath + sceneKey : null;
@@ -29,15 +30,16 @@ public record IllustrationDTO(
                 ? apiBasePath + thumbKey
                 : sceneGraphUrl; // graceful fallback until first thumbnail is generated
 
-        return new IllustrationDTO(
-                illustration.getId(),
-                illustration.getName(),
-                illustration.getDescription(),
+        return new SketchDTO(
+                sketch.getId(),
+                sketch.getName(),
+                sketch.getDescription(),
                 sceneKey,
                 thumbnailUrl,
                 sceneGraphUrl,
-                illustration.getCreatedAt(),
-                illustration.getUpdatedAt()
+                sketch.getType(),
+                sketch.getCreatedAt(),
+                sketch.getUpdatedAt()
         );
     }
 }

@@ -14,8 +14,8 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 
 @Entity
-@Table(name = "illustrations")
-public class Illustration {
+@Table(name = "sketches")
+public class Sketch {
     @Id
     @Column(nullable = false, updatable = false, length = 36)
     private String id;
@@ -36,6 +36,14 @@ public class Illustration {
     @Column(name = "thumbnail_key")
     private String thumbnailKey;
 
+    /**
+     * 1 - Illustration
+     * 2 - Graph
+     * 3 - Poster
+     */
+    @Column(nullable = false)
+    private Integer type = 1;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
@@ -50,6 +58,7 @@ public class Illustration {
         LocalDateTime now = LocalDateTime.now();
         createdAt = now;
         updatedAt = now;
+        if (type == null) type = 1;
     }
 
     @PreUpdate
@@ -119,5 +128,13 @@ public class Illustration {
 
     public void setThumbnailKey(String thumbnailKey) {
         this.thumbnailKey = thumbnailKey;
+    }
+
+    public Integer getType() {
+        return type;
+    }
+
+    public void setType(Integer type) {
+        this.type = type;
     }
 }
