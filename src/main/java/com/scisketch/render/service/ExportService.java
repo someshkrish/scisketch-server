@@ -1,0 +1,111 @@
+package com.scisketch.render.service;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.scisketch.render.modal.ExportJob;
+import com.scisketch.render.modal.Sketch;
+import com.scisketch.render.modal.Users;
+import com.scisketch.render.repository.ExportJobRepository;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestTemplate;
+
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.logging.Logger;
+
+@Service
+public class ExportService {
+    private static final Logger LOGGER = Logger.getLogger(ExportService.class.getName());
+
+    private final ExportJobRepository exportJobRepository;
+    private final S3Service s3Service;
+    private final RestTemplate restTemplate;
+    private final ObjectMapper objectMapper;
+
+    @Value("${s3.bucket:protein-assets}")
+    private String bucket;
+
+    @Value("${export.microservice.url:http://scisketch-node-microservice:4000}")
+    private String nodeMicroserviceUrl;
+
+    @Value("${export.microservice.token:secret_token}")
+    private String nodeMicroserviceToken;
+
+    @Value("${spring.application.url:http://scisketch-server:8080}")
+    private String serverUrl;
+
+    public ExportService(ExportJobRepository exportJobRepository,
+                         S3Service s3Service,
+                         RestTemplate restTemplate) {
+        this.exportJobRepository = exportJobRepository;
+        this.s3Service = s3Service;
+        this.restTemplate = restTemplate;
+        this.objectMapper = new ObjectMapper();
+    }
+
+    public ExportJob createExportJob(Sketch sketch, Users user, String format, List<String> slideIds) {
+        ExportJob job = new ExportJob();
+        job.setSketch(sketch);
+        job.setUser(user);
+        job.setFormat(format);
+        job.setStatus("PENDING");
+        job = exportJobRepository.save(job);
+
+        try {
+            // 1. Fetch Scene Graph from S3
+            String sceneGraphJson = "{}";
+            if (sketch.getS3Key() != null && !sketch.getS3Key().isBlank()) {
+                try (InputStream is = s3Service.downloadFile(bucket, sketch.getS3Key())) {
+                    sceneGraphJson = new String(is.readAllBytes(), StandardCharsets.UTF_8);
+                }
+            }
+            Map<String, Object> sceneGraph = objectMapper.readValue(sceneGraphJson, Map.class);
+
+            // 2. Prepare Payload
+            Map<String, Object> payload = new HashMap<>();
+            payload.put("jobId", job.getId());
+            payload.put("sketchId", sketch.getId());
+            payload.put("sceneGraph", sceneGraph);
+            payload.put("format", format);
+            payload.put("slideIds", slideIds);
+            
+            // Add options, hardcoded for now, could be dynamic
+            Map<String, Object> options = new HashMap<>();
+            options.put("dpi", 150);
+            options.put("quality", "high");
+            payload.put("options", options);
+
+            payload.put("callbackUrl", serverUrl + "/internal/callbacks/exports");
+
+            // 3. Make HTTP Request
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            headers.set("x-internal-export-token", nodeMicroserviceToken);
+
+            HttpEntity<Map<String, Object>> request = new HttpEntity<>(payload, headers);
+
+            LOGGER.info("Sending export job " + job.getId() + " to Node microservice");
+            ResponseEntity<Map> response = restTemplate.postForEntity(
+                    nodeMicroserviceUrl + "/internal/exports", request, Map.class);
+
+            if (!response.getStatusCode().is2xxSuccessful()) {
+                throw new RuntimeException("Node service returned: " + response.getStatusCode());
+            }
+
+        } catch (Exception e) {
+            LOGGER.severe("Failed to submit export job " + job.getId() + ": " + e.getMessage());
+            job.setStatus("FAILED");
+            job.setErrorMessage("Failed to start export: " + e.getMessage());
+            exportJobRepository.save(job);
+        }
+
+        return job;
+    }
+}

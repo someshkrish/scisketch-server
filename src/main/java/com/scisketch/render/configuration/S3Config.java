@@ -35,4 +35,18 @@ public class S3Config {
                                                 .build())
                                 .build();
         }
+
+        @Bean
+        public software.amazon.awssdk.services.s3.presigner.S3Presigner s3Presigner() {
+                return software.amazon.awssdk.services.s3.presigner.S3Presigner.builder()
+                                .endpointOverride(URI.create(s3Endpoint))
+                                .credentialsProvider(
+                                                StaticCredentialsProvider.create(
+                                                                AwsBasicCredentials.create(s3AccessKey, s3SecretKey)))
+                                .region(Region.US_EAST_1)
+                                .serviceConfiguration(S3Configuration.builder()
+                                                .pathStyleAccessEnabled(true)
+                                                .build())
+                                .build();
+        }
 }

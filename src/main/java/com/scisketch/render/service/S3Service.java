@@ -16,9 +16,11 @@ import java.nio.file.Paths;
 public class S3Service {
 
     private final S3Client s3Client;
+    private final software.amazon.awssdk.services.s3.presigner.S3Presigner s3Presigner;
 
-    public S3Service(S3Client s3Client) {
+    public S3Service(S3Client s3Client, software.amazon.awssdk.services.s3.presigner.S3Presigner s3Presigner) {
         this.s3Client = s3Client;
+        this.s3Presigner = s3Presigner;
     }
 
     private void ensureBucket(String bucketName) {
@@ -70,5 +72,17 @@ public class S3Service {
                 .bucket(bucketName)
                 .key(key)
                 .build());
+    }
+
+    public String generatePresignedDownloadUrl(String bucketName, String key, String filename, String contentType) {
+        software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest presignRequest = 
+            software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest.builder()
+                .signatureDuration(java.time.Duration.ofMinutes(15))
+                .getObjectRequest(b -> b.bucket(bucketName).key(key)
+                    .responseContentDisposition("attachment; filename=\"" + filename + "\"")
+                    .responseContentType(contentType))
+                .build();
+                
+        return s3Presigner.presignGetObject(presignRequest).url().toString();
     }
 }

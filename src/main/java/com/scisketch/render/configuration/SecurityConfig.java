@@ -55,6 +55,8 @@ public class SecurityConfig {
                                 "/auth/v1/logout",
                                 "/auth/v1/providers",
                                 "/auth/v1/oauth/**",
+                                "/internal/**",
+                                "/sketch/v1/exports/download/**",
                                 "/health",
                                 "/actuator/**",
                                 "/error")
