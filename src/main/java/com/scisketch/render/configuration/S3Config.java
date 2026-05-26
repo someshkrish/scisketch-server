@@ -36,10 +36,13 @@ public class S3Config {
                                 .build();
         }
 
+        @Value("${s3.external.endpoint:http://localhost:9000}")
+        private String s3ExternalEndpoint;
+
         @Bean
         public software.amazon.awssdk.services.s3.presigner.S3Presigner s3Presigner() {
                 return software.amazon.awssdk.services.s3.presigner.S3Presigner.builder()
-                                .endpointOverride(URI.create(s3Endpoint))
+                                .endpointOverride(URI.create(s3ExternalEndpoint))
                                 .credentialsProvider(
                                                 StaticCredentialsProvider.create(
                                                                 AwsBasicCredentials.create(s3AccessKey, s3SecretKey)))
