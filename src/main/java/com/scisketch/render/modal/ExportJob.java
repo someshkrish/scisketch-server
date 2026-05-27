@@ -25,6 +25,18 @@ public class ExportJob {
     @Column(nullable = false, length = 10)
     private String format; // pdf, pptx
 
+    @Column(name = "export_dpi")
+    private Integer dpi;
+
+    @Column(name = "color_space", length = 50)
+    private String colorSpace;
+
+    @Column(name = "img_format", length = 10)
+    private String imgFormat;
+
+    @Column(name = "pdf_quality")
+    private Double pdfQuality;
+
     @Column(length = 1000)
     private String fileUrl;
 
@@ -84,6 +96,18 @@ public class ExportJob {
 
     public String getFormat() { return format; }
     public void setFormat(String format) { this.format = format; }
+
+    public Integer getDpi() { return dpi; }
+    public void setDpi(Integer dpi) { this.dpi = dpi; }
+
+    public String getColorSpace() { return colorSpace; }
+    public void setColorSpace(String colorSpace) { this.colorSpace = colorSpace; }
+
+    public String getImgFormat() { return imgFormat; }
+    public void setImgFormat(String imgFormat) { this.imgFormat = imgFormat; }
+
+    public Double getPdfQuality() { return pdfQuality; }
+    public void setPdfQuality(Double pdfQuality) { this.pdfQuality = pdfQuality; }
 
     public String getFileUrl() { return fileUrl; }
     public void setFileUrl(String fileUrl) { this.fileUrl = fileUrl; }

@@ -61,12 +61,13 @@ public class ExportController {
 
             String format = (String) body.getOrDefault("format", "pdf");
             List<String> slideIds = (List<String>) body.get("slideIds");
+            Map<String, Object> exportOptions = (Map<String, Object>) body.get("options");
 
             if (slideIds == null || slideIds.isEmpty()) {
                 return ResponseEntity.badRequest().body(Map.of("error", "slideIds required"));
             }
 
-            ExportJob job = exportService.createExportJob(sketch, user, format, slideIds);
+            ExportJob job = exportService.createExportJob(sketch, user, format, slideIds, exportOptions);
 
             return ResponseEntity.accepted().body(Map.of(
                     "jobId", job.getId(),

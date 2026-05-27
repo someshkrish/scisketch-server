@@ -50,7 +50,7 @@ public class ExportService {
         this.objectMapper = new ObjectMapper();
     }
 
-    public ExportJob createExportJob(Sketch sketch, Users user, String format, List<String> slideIds) {
+    public ExportJob createExportJob(Sketch sketch, Users user, String format, List<String> slideIds, Map<String, Object> exportOptions) {
         ExportJob job = new ExportJob();
         job.setSketch(sketch);
         job.setUser(user);
@@ -76,10 +76,30 @@ public class ExportService {
             payload.put("format", format);
             payload.put("slideIds", slideIds);
             
-            // Add options, hardcoded for now, could be dynamic
+            // Extract and persist export options
+            int dpi = exportOptions != null && exportOptions.get("dpi") instanceof Number
+                    ? ((Number) exportOptions.get("dpi")).intValue() : 150;
+            String colorSpace = exportOptions != null ? (String) exportOptions.getOrDefault("colorSpace", "RGB (Screen)") : "RGB (Screen)";
+            String imgFormat = exportOptions != null ? (String) exportOptions.getOrDefault("imgFormat", "PNG") : "PNG";
+
+            Double pdfQuality = null;
+            if (exportOptions != null && exportOptions.containsKey("pdfQuality")) {
+                pdfQuality = ((Number) exportOptions.get("pdfQuality")).doubleValue();
+                job.setPdfQuality(pdfQuality);
+            }
+
+            job.setDpi(dpi);
+            job.setColorSpace(colorSpace);
+            job.setImgFormat(imgFormat);
+            job = exportJobRepository.save(job);
+
             Map<String, Object> options = new HashMap<>();
-            options.put("dpi", 150);
-            options.put("quality", "high");
+            options.put("dpi", dpi);
+            options.put("colorSpace", colorSpace);
+            options.put("imgFormat", imgFormat);
+            if (pdfQuality != null) {
+                options.put("pdfQuality", pdfQuality);
+            }
             payload.put("options", options);
 
             payload.put("callbackUrl", serverUrl + "/internal/callbacks/exports");
