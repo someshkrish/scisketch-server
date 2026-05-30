@@ -11,11 +11,14 @@ public class Sketch {
     @Column(nullable = false, updatable = false, length = 36)
     private String id;
 
-    @Column(nullable = false)
+    @Column(nullable = false, length = 255)
     private String name;
 
+    @Column(length = 2000)
+    private String description;
+
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "owner_id", nullable = false)
+    @JoinColumn(name = "owner_user_id", nullable = false)
     private Users owner;
 
     /**
@@ -33,21 +36,13 @@ public class Sketch {
     @Column(name = "thumbnail_key")
     private String thumbnailKey;
 
-    /**
-     * 1 - Illustration
-     * 2 - Graph
-     * 3 - Poster
-     */
-    @Column(nullable = false)
-    private Integer type = 1;
-
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
 
-    public Illustration() {
+    public Sketch() {
     }
 
     @PrePersist
@@ -81,6 +76,14 @@ public class Sketch {
 
     public void setName(String name) {
         this.name = name;
+    }
+
+    public String getDescription() {
+        return description;
+    }
+
+    public void setDescription(String description) {
+        this.description = description;
     }
 
     public Users getOwner() {
@@ -129,21 +132,5 @@ public class Sketch {
 
     public void setUpdatedAt(LocalDateTime updatedAt) {
         this.updatedAt = updatedAt;
-    }
-
-    public String getThumbnailKey() {
-        return thumbnailKey;
-    }
-
-    public void setThumbnailKey(String thumbnailKey) {
-        this.thumbnailKey = thumbnailKey;
-    }
-
-    public Integer getType() {
-        return type;
-    }
-
-    public void setType(Integer type) {
-        this.type = type;
     }
 }
