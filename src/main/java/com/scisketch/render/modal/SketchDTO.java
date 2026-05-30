@@ -16,16 +16,17 @@ public record SketchDTO(
         String sceneGraphUrl,
         Integer type,
         LocalDateTime createdAt,
-        LocalDateTime updatedAt
-) {
+        LocalDateTime updatedAt) {
     public static SketchDTO from(Sketch sketch, String apiBasePath) {
         String sceneKey = sketch.getS3Key();
         String thumbKey = sketch.getThumbnailKey();
 
         String sceneGraphUrl = (sceneKey != null && !sceneKey.isBlank())
-                ? apiBasePath + sceneKey : null;
+                ? apiBasePath + sceneKey
+                : null;
 
-        // Use dedicated thumbnail key if available, otherwise fall back to scene graph key
+        // Use dedicated thumbnail key if available, otherwise fall back to scene graph
+        // key
         String thumbnailUrl = (thumbKey != null && !thumbKey.isBlank())
                 ? apiBasePath + thumbKey
                 : sceneGraphUrl; // graceful fallback until first thumbnail is generated
@@ -39,7 +40,6 @@ public record SketchDTO(
                 sceneGraphUrl,
                 sketch.getType(),
                 sketch.getCreatedAt(),
-                sketch.getUpdatedAt()
-        );
+                sketch.getUpdatedAt());
     }
 }

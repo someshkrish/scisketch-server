@@ -1,15 +1,6 @@
 package com.scisketch.render.modal;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.FetchType;
-import jakarta.persistence.Id;
-import jakarta.persistence.JoinColumn;
-import jakarta.persistence.ManyToOne;
-import jakarta.persistence.PrePersist;
-import jakarta.persistence.PreUpdate;
-import jakarta.persistence.Table;
-
+import jakarta.persistence.*;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -20,15 +11,21 @@ public class Sketch {
     @Column(nullable = false, updatable = false, length = 36)
     private String id;
 
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "owner_user_id", nullable = false)
-    private Users owner;
-
-    @Column(nullable = false, length = 255)
+    @Column(nullable = false)
     private String name;
 
-    @Column(length = 2000)
-    private String description;
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "owner_id", nullable = false)
+    private Users owner;
+
+    /**
+     * Project type:
+     * 1 - Illustration
+     * 3 - Poster
+     * 4 - Graph
+     */
+    @Column(nullable = false)
+    private Integer type = 1;
 
     @Column(name = "s3_key")
     private String s3Key;
@@ -50,6 +47,9 @@ public class Sketch {
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
 
+    public Illustration() {
+    }
+
     @PrePersist
     protected void onCreate() {
         if (id == null || id.isBlank()) {
@@ -58,7 +58,8 @@ public class Sketch {
         LocalDateTime now = LocalDateTime.now();
         createdAt = now;
         updatedAt = now;
-        if (type == null) type = 1;
+        if (type == null)
+            type = 1;
     }
 
     @PreUpdate
@@ -74,14 +75,6 @@ public class Sketch {
         this.id = id;
     }
 
-    public Users getOwner() {
-        return owner;
-    }
-
-    public void setOwner(Users owner) {
-        this.owner = owner;
-    }
-
     public String getName() {
         return name;
     }
@@ -90,12 +83,20 @@ public class Sketch {
         this.name = name;
     }
 
-    public String getDescription() {
-        return description;
+    public Users getOwner() {
+        return owner;
     }
 
-    public void setDescription(String description) {
-        this.description = description;
+    public void setOwner(Users owner) {
+        this.owner = owner;
+    }
+
+    public Integer getType() {
+        return type;
+    }
+
+    public void setType(Integer type) {
+        this.type = type;
     }
 
     public String getS3Key() {
@@ -104,6 +105,14 @@ public class Sketch {
 
     public void setS3Key(String s3Key) {
         this.s3Key = s3Key;
+    }
+
+    public String getThumbnailKey() {
+        return thumbnailKey;
+    }
+
+    public void setThumbnailKey(String thumbnailKey) {
+        this.thumbnailKey = thumbnailKey;
     }
 
     public LocalDateTime getCreatedAt() {
