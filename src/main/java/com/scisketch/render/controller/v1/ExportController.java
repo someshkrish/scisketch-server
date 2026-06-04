@@ -63,9 +63,11 @@ public class ExportController {
             List<String> slideIds = (List<String>) body.get("slideIds");
             Map<String, Object> exportOptions = (Map<String, Object>) body.get("options");
 
-            if (slideIds == null || slideIds.isEmpty()) {
+            boolean isSlideExport = !"csv".equalsIgnoreCase(format) && !"png".equalsIgnoreCase(format) && !"jpeg".equalsIgnoreCase(format);
+            if (isSlideExport && (slideIds == null || slideIds.isEmpty())) {
                 return ResponseEntity.badRequest().body(Map.of("error", "slideIds required"));
             }
+
 
             ExportJob job = exportService.createExportJob(sketch, user, format, slideIds, exportOptions);
 

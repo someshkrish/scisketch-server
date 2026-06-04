@@ -5,6 +5,7 @@ import com.scisketch.render.modal.SketchDTO;
 import com.scisketch.render.modal.Users;
 import com.scisketch.render.repository.SketchRepository;
 import com.scisketch.render.repository.UsersRepository;
+import com.scisketch.render.repository.ExportJobRepository;
 import com.scisketch.render.service.S3Service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
@@ -35,16 +36,19 @@ public class SketchController {
 
     private final SketchRepository sketchRepository;
     private final UsersRepository usersRepository;
+    private final ExportJobRepository exportJobRepository;
     private final S3Service s3Service;
     private final String bucket;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public SketchController(SketchRepository sketchRepository,
                             UsersRepository usersRepository,
+                            ExportJobRepository exportJobRepository,
                             S3Service s3Service,
                             @Value("${s3.bucket:protein-assets}") String bucket) {
         this.sketchRepository = sketchRepository;
         this.usersRepository = usersRepository;
+        this.exportJobRepository = exportJobRepository;
         this.s3Service = s3Service;
         this.bucket = bucket;
     }
@@ -231,6 +235,7 @@ public class SketchController {
                 s3Service.deleteFile(bucket, sketch.getThumbnailKey());
             }
 
+            exportJobRepository.deleteBySketch(sketch);
             sketchRepository.delete(sketch);
 
             return ResponseEntity.ok(Map.of("message", "Sketch deleted successfully", "id", id));
@@ -238,6 +243,32 @@ public class SketchController {
             throw e;
         } catch (Exception e) {
             LOGGER.severe("Failed to delete sketch " + id + ": " + e.getMessage());
+            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    @PutMapping(value = "/{id}/rename", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<?> renameSketch(
+            @AuthenticationPrincipal String userId,
+            @PathVariable String id,
+            @RequestBody Map<String, String> body) {
+        try {
+            Users user = resolveUser(userId);
+            Sketch sketch = resolveSketch(id, user);
+
+            String newName = body.get("name");
+            if (newName == null || newName.isBlank()) {
+                return ResponseEntity.badRequest().body(Map.of("error", "Name is required"));
+            }
+
+            sketch.setName(newName.trim());
+            sketchRepository.save(sketch);
+
+            return ResponseEntity.ok(SketchDTO.from(sketch, S3_DOWNLOAD_BASE));
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            LOGGER.severe("Failed to rename sketch " + id + ": " + e.getMessage());
             return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
         }
     }
