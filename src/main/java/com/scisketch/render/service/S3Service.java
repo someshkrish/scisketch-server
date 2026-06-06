@@ -8,6 +8,7 @@ import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
 
 import java.io.InputStream;
 import java.nio.file.Paths;
@@ -71,6 +72,15 @@ public class S3Service {
         s3Client.deleteObject(DeleteObjectRequest.builder()
                 .bucket(bucketName)
                 .key(key)
+                .build());
+    }
+
+    public void copyObject(String sourceBucket, String sourceKey, String destBucket, String destKey) {
+        ensureBucket(destBucket);
+        s3Client.copyObject(CopyObjectRequest.builder()
+                .copySource(sourceBucket + "/" + sourceKey)
+                .destinationBucket(destBucket)
+                .destinationKey(destKey)
                 .build());
     }
 

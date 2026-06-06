@@ -1,7 +1,9 @@
 package com.scisketch.render.controller.v1;
 
 import com.scisketch.render.modal.ExportJob;
+import com.scisketch.render.modal.Sketch;
 import com.scisketch.render.repository.ExportJobRepository;
+import com.scisketch.render.repository.SketchRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -18,12 +20,14 @@ public class InternalCallbackController {
     private static final Logger LOGGER = Logger.getLogger(InternalCallbackController.class.getName());
 
     private final ExportJobRepository exportJobRepository;
+    private final SketchRepository sketchRepository;
 
     @Value("${export.callback.token}")
     private String callbackToken;
 
-    public InternalCallbackController(ExportJobRepository exportJobRepository) {
+    public InternalCallbackController(ExportJobRepository exportJobRepository, SketchRepository sketchRepository) {
         this.exportJobRepository = exportJobRepository;
+        this.sketchRepository = sketchRepository;
     }
 
     @PostMapping("/exports")
@@ -81,6 +85,47 @@ public class InternalCallbackController {
         exportJobRepository.save(job);
         LOGGER.info(String.format("Job %s updated to status %s", jobId, upperStatus));
 
+        return ResponseEntity.ok(Map.of("success", true));
+    }
+
+    @PostMapping("/thumbnail")
+    public ResponseEntity<?> handleThumbnailCallback(
+            @RequestHeader(value = "x-internal-callback-token", required = false) String token,
+            @RequestBody Map<String, Object> payload) {
+        
+        if (token == null || !token.equals(callbackToken)) {
+            LOGGER.warning("Invalid callback token provided for thumbnail");
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Unauthorized"));
+        }
+
+        String sketchId = (String) payload.get("sketchId");
+        String status = (String) payload.get("status");
+        String thumbnailKey = (String) payload.get("thumbnailKey");
+
+        if (sketchId == null || status == null) {
+            return ResponseEntity.badRequest().body(Map.of("error", "sketchId and status are required"));
+        }
+
+        if (!"COMPLETED".equalsIgnoreCase(status)) {
+            LOGGER.warning("Thumbnail generation status not completed: " + status);
+            return ResponseEntity.ok(Map.of("success", false, "message", "Status not completed"));
+        }
+
+        if (thumbnailKey == null || thumbnailKey.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "thumbnailKey is required when status is completed"));
+        }
+
+        Optional<Sketch> optionalSketch = sketchRepository.findById(sketchId);
+        if (optionalSketch.isEmpty()) {
+            LOGGER.warning("Sketch not found for thumbnail callback: " + sketchId);
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Sketch not found"));
+        }
+
+        Sketch sketch = optionalSketch.get();
+        sketch.setThumbnailKey(thumbnailKey);
+        sketchRepository.save(sketch);
+
+        LOGGER.info(String.format("Sketch %s thumbnail updated to %s", sketchId, thumbnailKey));
         return ResponseEntity.ok(Map.of("success", true));
     }
 }

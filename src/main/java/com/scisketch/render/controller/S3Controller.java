@@ -49,6 +49,7 @@ public class S3Controller {
         try {
             String key = request.getRequestURI()
                     .substring(request.getRequestURI().indexOf("/s3/download/") + "/s3/download/".length());
+            key = java.net.URLDecoder.decode(key, java.nio.charset.StandardCharsets.UTF_8);
 
             InputStream s3Stream = s3Service.downloadFile(defaultBucket, key);
 

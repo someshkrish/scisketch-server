@@ -7,6 +7,7 @@ import com.scisketch.render.repository.SketchRepository;
 import com.scisketch.render.repository.UsersRepository;
 import com.scisketch.render.repository.ExportJobRepository;
 import com.scisketch.render.service.S3Service;
+import com.scisketch.render.service.ThumbnailRenderService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.InputStreamResource;
@@ -38,6 +39,7 @@ public class SketchController {
     private final UsersRepository usersRepository;
     private final ExportJobRepository exportJobRepository;
     private final S3Service s3Service;
+    private final ThumbnailRenderService thumbnailRenderService;
     private final String bucket;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -45,11 +47,13 @@ public class SketchController {
                             UsersRepository usersRepository,
                             ExportJobRepository exportJobRepository,
                             S3Service s3Service,
+                            ThumbnailRenderService thumbnailRenderService,
                             @Value("${s3.bucket:protein-assets}") String bucket) {
         this.sketchRepository = sketchRepository;
         this.usersRepository = usersRepository;
         this.exportJobRepository = exportJobRepository;
         this.s3Service = s3Service;
+        this.thumbnailRenderService = thumbnailRenderService;
         this.bucket = bucket;
     }
 
@@ -155,6 +159,15 @@ public class SketchController {
             s3Service.uploadBytes(bucket, sketch.getS3Key(), data, "application/json");
 
             sketchRepository.save(sketch);
+
+            // Asynchronously trigger thumbnail render in background
+            try {
+                Map<String, Object> sceneGraph = objectMapper.readValue(sceneGraphJson, Map.class);
+                thumbnailRenderService.renderThumbnailAsync(userId, id, sceneGraph);
+            } catch (Exception e) {
+                LOGGER.warning("Could not trigger async thumbnail render: " + e.getMessage());
+            }
+
             return ResponseEntity.ok(Map.of("synced", true, "s3Key", sketch.getS3Key()));
         } catch (ResponseStatusException e) {
             throw e;
