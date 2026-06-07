@@ -16,7 +16,8 @@ public record SketchDTO(
         String sceneGraphUrl,
         Integer type,
         LocalDateTime createdAt,
-        LocalDateTime updatedAt) {
+        LocalDateTime updatedAt,
+        String folderId) {
     public static SketchDTO from(Sketch sketch, String apiBasePath) {
         String sceneKey = sketch.getS3Key();
         String thumbKey = sketch.getThumbnailKey();
@@ -40,6 +41,7 @@ public record SketchDTO(
                 sceneGraphUrl,
                 sketch.getType(),
                 sketch.getCreatedAt(),
-                sketch.getUpdatedAt());
+                sketch.getUpdatedAt(),
+                sketch.getFolder() != null ? sketch.getFolder().getId() : null);
     }
 }

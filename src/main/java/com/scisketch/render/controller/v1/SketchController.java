@@ -5,7 +5,9 @@ import com.scisketch.render.modal.SketchDTO;
 import com.scisketch.render.modal.Users;
 import com.scisketch.render.repository.SketchRepository;
 import com.scisketch.render.repository.UsersRepository;
+import com.scisketch.render.modal.Folder;
 import com.scisketch.render.repository.ExportJobRepository;
+import com.scisketch.render.repository.FolderRepository;
 import com.scisketch.render.service.S3Service;
 import com.scisketch.render.service.ThumbnailRenderService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -38,6 +40,7 @@ public class SketchController {
     private final SketchRepository sketchRepository;
     private final UsersRepository usersRepository;
     private final ExportJobRepository exportJobRepository;
+    private final FolderRepository folderRepository;
     private final S3Service s3Service;
     private final ThumbnailRenderService thumbnailRenderService;
     private final String bucket;
@@ -46,12 +49,14 @@ public class SketchController {
     public SketchController(SketchRepository sketchRepository,
                             UsersRepository usersRepository,
                             ExportJobRepository exportJobRepository,
+                            FolderRepository folderRepository,
                             S3Service s3Service,
                             ThumbnailRenderService thumbnailRenderService,
                             @Value("${s3.bucket:protein-assets}") String bucket) {
         this.sketchRepository = sketchRepository;
         this.usersRepository = usersRepository;
         this.exportJobRepository = exportJobRepository;
+        this.folderRepository = folderRepository;
         this.s3Service = s3Service;
         this.thumbnailRenderService = thumbnailRenderService;
         this.bucket = bucket;
@@ -282,6 +287,37 @@ public class SketchController {
             throw e;
         } catch (Exception e) {
             LOGGER.severe("Failed to rename sketch " + id + ": " + e.getMessage());
+            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    @PutMapping("/{id}/move")
+    public ResponseEntity<?> moveSketch(
+            @AuthenticationPrincipal String userId,
+            @PathVariable String id,
+            @RequestBody Map<String, String> body) {
+        try {
+            Users user = resolveUser(userId);
+            Sketch sketch = resolveSketch(id, user);
+
+            String folderId = body.get("folderId");
+            if (folderId == null || folderId.isBlank()) {
+                sketch.setFolder(null);
+            } else {
+                Folder folder = folderRepository.findById(folderId)
+                        .filter(f -> f.getOwner().getId().equals(user.getId()))
+                        .orElseThrow(() -> new ResponseStatusException(
+                                org.springframework.http.HttpStatus.NOT_FOUND,
+                                "Folder not found or access denied"));
+                sketch.setFolder(folder);
+            }
+
+            sketch = sketchRepository.save(sketch);
+            return ResponseEntity.ok(SketchDTO.from(sketch, S3_DOWNLOAD_BASE));
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            LOGGER.severe("Failed to move sketch " + id + ": " + e.getMessage());
             return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
         }
     }
