@@ -1,6 +1,7 @@
 package com.scisketch.render.modal;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
+import java.time.ZoneId;
 
 /**
  * API response shape for a single Sketch (Illustration, Graph, or Poster).
@@ -15,10 +16,11 @@ public record SketchDTO(
         String thumbnailUrl,
         String sceneGraphUrl,
         Integer type,
-        LocalDateTime createdAt,
-        LocalDateTime updatedAt,
-        String folderId) {
-    public static SketchDTO from(Sketch sketch, String apiBasePath) {
+        Instant createdAt,
+        Instant updatedAt,
+        String folderId,
+        long graphCount) {
+    public static SketchDTO from(Sketch sketch, String apiBasePath, long graphCount) {
         String sceneKey = sketch.getS3Key();
         String thumbKey = sketch.getThumbnailKey();
 
@@ -32,6 +34,13 @@ public record SketchDTO(
                 ? apiBasePath + thumbKey
                 : sceneGraphUrl; // graceful fallback until first thumbnail is generated
 
+        Instant createdAtInstant = sketch.getCreatedAt() != null
+                ? sketch.getCreatedAt().atZone(ZoneId.systemDefault()).toInstant()
+                : null;
+        Instant updatedAtInstant = sketch.getUpdatedAt() != null
+                ? sketch.getUpdatedAt().atZone(ZoneId.systemDefault()).toInstant()
+                : null;
+
         return new SketchDTO(
                 sketch.getId(),
                 sketch.getName(),
@@ -40,8 +49,9 @@ public record SketchDTO(
                 thumbnailUrl,
                 sceneGraphUrl,
                 sketch.getType(),
-                sketch.getCreatedAt(),
-                sketch.getUpdatedAt(),
-                sketch.getFolder() != null ? sketch.getFolder().getId() : null);
+                createdAtInstant,
+                updatedAtInstant,
+                sketch.getFolder() != null ? sketch.getFolder().getId() : null,
+                graphCount);
     }
 }

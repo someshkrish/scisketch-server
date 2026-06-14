@@ -5,6 +5,7 @@ import com.scisketch.render.modal.SketchDTO;
 import com.scisketch.render.modal.Users;
 import com.scisketch.render.repository.SketchRepository;
 import com.scisketch.render.repository.UsersRepository;
+import com.scisketch.render.repository.GraphRepository;
 import com.scisketch.render.modal.Folder;
 import com.scisketch.render.repository.ExportJobRepository;
 import com.scisketch.render.repository.FolderRepository;
@@ -20,6 +21,10 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -41,6 +46,7 @@ public class SketchController {
     private final UsersRepository usersRepository;
     private final ExportJobRepository exportJobRepository;
     private final FolderRepository folderRepository;
+    private final GraphRepository graphRepository;
     private final S3Service s3Service;
     private final ThumbnailRenderService thumbnailRenderService;
     private final String bucket;
@@ -50,6 +56,7 @@ public class SketchController {
                             UsersRepository usersRepository,
                             ExportJobRepository exportJobRepository,
                             FolderRepository folderRepository,
+                            GraphRepository graphRepository,
                             S3Service s3Service,
                             ThumbnailRenderService thumbnailRenderService,
                             @Value("${s3.bucket:protein-assets}") String bucket) {
@@ -57,20 +64,68 @@ public class SketchController {
         this.usersRepository = usersRepository;
         this.exportJobRepository = exportJobRepository;
         this.folderRepository = folderRepository;
+        this.graphRepository = graphRepository;
         this.s3Service = s3Service;
         this.thumbnailRenderService = thumbnailRenderService;
         this.bucket = bucket;
     }
 
     @GetMapping("/list")
-    public ResponseEntity<?> listSketches(@AuthenticationPrincipal String userId) {
+    public ResponseEntity<?> listSketches(
+            @AuthenticationPrincipal String userId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "12") int size,
+            @RequestParam(defaultValue = "updatedAt") String sortBy,
+            @RequestParam(defaultValue = "desc") String sortDir,
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) String category,
+            @RequestParam(required = false) String folderId) {
         try {
             Users user = resolveUser(userId);
-            List<Sketch> sketches = sketchRepository.findByOwnerOrderByUpdatedAtDesc(user);
-            List<SketchDTO> dtos = sketches.stream()
-                    .map(s -> SketchDTO.from(s, S3_DOWNLOAD_BASE))
-                    .toList();
-            return ResponseEntity.ok(dtos);
+
+            // Validate and sanitize sortBy
+            String sortField = "updatedAt";
+            if ("createdAt".equalsIgnoreCase(sortBy) || "name".equalsIgnoreCase(sortBy)) {
+                sortField = sortBy;
+            }
+
+            Sort.Direction direction = Sort.Direction.DESC;
+            if ("asc".equalsIgnoreCase(sortDir)) {
+                direction = Sort.Direction.ASC;
+            }
+
+            Sort sort = Sort.by(direction, sortField);
+            Pageable pageable = PageRequest.of(page, size, sort);
+
+            boolean filterTypes = false;
+            boolean excludeTypes = false;
+            List<Integer> types = null;
+
+            if (category != null && !category.isBlank()) {
+                filterTypes = true;
+                if ("illustration".equalsIgnoreCase(category)) {
+                    excludeTypes = true;
+                    types = List.of(3, 4); // illustration is anything other than 3 and 4
+                } else if ("poster".equalsIgnoreCase(category)) {
+                    excludeTypes = false;
+                    types = List.of(3);
+                } else if ("graph".equalsIgnoreCase(category)) {
+                    excludeTypes = false;
+                    types = List.of(4);
+                } else {
+                    filterTypes = false;
+                }
+            }
+
+            Page<Sketch> sketchPage = sketchRepository.findSketchesPaged(
+                    user, search, folderId, filterTypes, excludeTypes, types, pageable
+            );
+
+            Page<SketchDTO> dtoPage = sketchPage.map(s -> {
+                long graphCount = graphRepository.countByDatasetProjectId(s.getId());
+                return SketchDTO.from(s, S3_DOWNLOAD_BASE, graphCount);
+            });
+            return ResponseEntity.ok(dtoPage);
         } catch (ResponseStatusException e) {
             throw e;
         } catch (Exception e) {
@@ -111,7 +166,7 @@ public class SketchController {
             s3Service.uploadBytes(bucket, s3Key, initialContent, "application/json");
 
             sketch = sketchRepository.save(sketch);
-            return ResponseEntity.ok(SketchDTO.from(sketch, S3_DOWNLOAD_BASE));
+            return ResponseEntity.ok(SketchDTO.from(sketch, S3_DOWNLOAD_BASE, 0L));
         } catch (ResponseStatusException e) {
             throw e;
         } catch (Exception e) {
@@ -282,7 +337,8 @@ public class SketchController {
             sketch.setName(newName.trim());
             sketchRepository.save(sketch);
 
-            return ResponseEntity.ok(SketchDTO.from(sketch, S3_DOWNLOAD_BASE));
+            long graphCount = graphRepository.countByDatasetProjectId(sketch.getId());
+            return ResponseEntity.ok(SketchDTO.from(sketch, S3_DOWNLOAD_BASE, graphCount));
         } catch (ResponseStatusException e) {
             throw e;
         } catch (Exception e) {
@@ -313,7 +369,8 @@ public class SketchController {
             }
 
             sketch = sketchRepository.save(sketch);
-            return ResponseEntity.ok(SketchDTO.from(sketch, S3_DOWNLOAD_BASE));
+            long graphCount = graphRepository.countByDatasetProjectId(sketch.getId());
+            return ResponseEntity.ok(SketchDTO.from(sketch, S3_DOWNLOAD_BASE, graphCount));
         } catch (ResponseStatusException e) {
             throw e;
         } catch (Exception e) {

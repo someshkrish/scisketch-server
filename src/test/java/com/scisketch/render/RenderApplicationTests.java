@@ -1,16 +1,121 @@
 package com.scisketch.render;
 
+import com.scisketch.render.modal.*;
+import com.scisketch.render.repository.*;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
-import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.http.MediaType;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.web.servlet.MockMvc;
+
+import jakarta.servlet.http.Cookie;
+import java.time.Instant;
+import java.util.*;
+
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest
-@EnableAutoConfiguration(exclude = {DataSourceAutoConfiguration.class})
+@AutoConfigureMockMvc
 class RenderApplicationTests {
 
-//	@Test
-//	void contextLoads() {
-//	}
+    @Autowired
+    private MockMvc mockMvc;
 
+    @MockBean
+    private JwtDecoder jwtDecoder;
+
+    @Autowired
+    private UsersRepository usersRepository;
+
+    @Autowired
+    private SketchRepository sketchRepository;
+
+    @Autowired
+    private DatasetRepository datasetRepository;
+
+    @Autowired
+    private GraphRepository graphRepository;
+
+    @Autowired
+    private GraphConfigRepository graphConfigRepository;
+
+    @Test
+    void testEndpoints() throws Exception {
+        // Create test user
+        Users user = new Users();
+        user.setId("test-user-id-" + UUID.randomUUID().toString().substring(0, 8));
+        user.setEmail("test-" + UUID.randomUUID().toString().substring(0, 8) + "@scisketch.com");
+        user.setDisplayName("Test User");
+        user.setSessionVersion(1);
+        usersRepository.save(user);
+
+        // Mock JWT token decoding
+        Jwt jwt = Jwt.withTokenValue("mock-token")
+                .header("alg", "none")
+                .claim("userId", user.getId())
+                .claim("sessionVersion", 1)
+                .issuedAt(Instant.now())
+                .expiresAt(Instant.now().plusSeconds(3600))
+                .build();
+        when(jwtDecoder.decode(anyString())).thenReturn(jwt);
+
+        Cookie cookie = new Cookie("jwt_token", "mock-token");
+
+        // 1. Test GET /sketch/v1/list
+        mockMvc.perform(get("/sketch/v1/list")
+                .cookie(cookie)
+                .param("page", "0")
+                .param("size", "5")
+                .param("sortBy", "updatedAt")
+                .param("sortDir", "desc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").isArray())
+                .andExpect(jsonPath("$.number").value(0))
+                .andExpect(jsonPath("$.size").value(5));
+
+        // Create a sketch and dataset to test graphs
+        Sketch sketch = new Sketch();
+        sketch.setOwner(user);
+        sketch.setName("Test Project");
+        sketch.setType(4); // Graph
+        sketch = sketchRepository.save(sketch);
+
+        Dataset dataset = new Dataset();
+        dataset.setOwner(user);
+        dataset.setName("Test Sheet");
+        dataset.setProjectId(sketch.getId());
+        dataset.setFilePath("datasets/test.json");
+        dataset = datasetRepository.save(dataset);
+
+        // 2. Test GET /graphs
+        mockMvc.perform(get("/graphs")
+                .cookie(cookie)
+                .param("projectId", sketch.getId())
+                .param("page", "0")
+                .param("size", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").isArray());
+
+        // Create a graph to test edit context
+        Graph graph = new Graph();
+        graph.setDataset(dataset);
+        graph.setName("Test Graph");
+        graph.setType("box");
+        graph = graphRepository.save(graph);
+
+        // 3. Test GET /graphs/{id}/edit-context (which will auto-initialize config and subdataset)
+        mockMvc.perform(get("/graphs/" + graph.getId() + "/edit-context")
+                .cookie(cookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.graph.id").value(graph.getId()))
+                .andExpect(jsonPath("$.config.x_axis").isEmpty())
+                .andExpect(jsonPath("$.sub_dataset.id").isNotEmpty());
+    }
 }

@@ -3,6 +3,8 @@ package com.scisketch.render.modal;
 import jakarta.persistence.*;
 import java.time.LocalDateTime;
 import java.util.UUID;
+import java.util.List;
+import java.util.ArrayList;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
 @Entity
@@ -16,14 +18,14 @@ public class Dataset {
     @Column(nullable = false, length = 255)
     private String name;
 
-    @Column(nullable = false, columnDefinition = "TEXT")
-    private String data; // JSON string
+    @Column(name = "file_path", nullable = false, length = 1000)
+    private String filePath;
 
     @Column(name = "project_id", length = 36)
     private String projectId;
 
-    @Column(name = "project_metadata", columnDefinition = "TEXT")
-    private String projectMetadata; // JSON string
+    @Column(name = "table_format", length = 50)
+    private String tableFormat;
 
     @JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY)
@@ -35,6 +37,14 @@ public class Dataset {
 
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
+
+    @JsonIgnore
+    @OneToMany(mappedBy = "dataset", cascade = CascadeType.ALL, orphanRemoval = true)
+    private List<SubDataset> subDatasets = new ArrayList<>();
+
+    @JsonIgnore
+    @OneToMany(mappedBy = "dataset", cascade = CascadeType.ALL, orphanRemoval = true)
+    private List<Graph> graphs = new ArrayList<>();
 
     public Dataset() {
     }
@@ -70,12 +80,12 @@ public class Dataset {
         this.name = name;
     }
 
-    public String getData() {
-        return data;
+    public String getFilePath() {
+        return filePath;
     }
 
-    public void setData(String data) {
-        this.data = data;
+    public void setFilePath(String filePath) {
+        this.filePath = filePath;
     }
 
     public String getProjectId() {
@@ -86,12 +96,12 @@ public class Dataset {
         this.projectId = projectId;
     }
 
-    public String getProjectMetadata() {
-        return projectMetadata;
+    public String getTableFormat() {
+        return tableFormat;
     }
 
-    public void setProjectMetadata(String projectMetadata) {
-        this.projectMetadata = projectMetadata;
+    public void setTableFormat(String tableFormat) {
+        this.tableFormat = tableFormat;
     }
 
     public Users getOwner() {
@@ -116,5 +126,21 @@ public class Dataset {
 
     public void setUpdatedAt(LocalDateTime updatedAt) {
         this.updatedAt = updatedAt;
+    }
+
+    public List<SubDataset> getSubDatasets() {
+        return subDatasets;
+    }
+
+    public void setSubDatasets(List<SubDataset> subDatasets) {
+        this.subDatasets = subDatasets;
+    }
+
+    public List<Graph> getGraphs() {
+        return graphs;
+    }
+
+    public void setGraphs(List<Graph> graphs) {
+        this.graphs = graphs;
     }
 }

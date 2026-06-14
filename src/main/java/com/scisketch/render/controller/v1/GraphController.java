@@ -1,0 +1,361 @@
+package com.scisketch.render.controller.v1;
+
+import com.scisketch.render.modal.*;
+import com.scisketch.render.repository.*;
+import com.scisketch.render.service.S3Service;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.*;
+import java.util.logging.Logger;
+
+@RestController
+@RequestMapping({"/graphs", "/api/graphs"})
+public class GraphController {
+
+    private static final Logger LOGGER = Logger.getLogger(GraphController.class.getName());
+
+    private final GraphRepository graphRepository;
+    private final GraphConfigRepository graphConfigRepository;
+    private final SubDatasetRepository subDatasetRepository;
+    private final UsersRepository usersRepository;
+    private final S3Service s3Service;
+    private final String bucket;
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    public GraphController(GraphRepository graphRepository,
+                           GraphConfigRepository graphConfigRepository,
+                           SubDatasetRepository subDatasetRepository,
+                           UsersRepository usersRepository,
+                           S3Service s3Service,
+                           @Value("${s3.bucket:protein-assets}") String bucket) {
+        this.graphRepository = graphRepository;
+        this.graphConfigRepository = graphConfigRepository;
+        this.subDatasetRepository = subDatasetRepository;
+        this.usersRepository = usersRepository;
+        this.s3Service = s3Service;
+        this.bucket = bucket;
+    }
+
+    @GetMapping
+    public ResponseEntity<?> listGraphs(
+            @AuthenticationPrincipal String userId,
+            @RequestParam String projectId,
+            @RequestParam(required = false) String datasetId,
+            @RequestParam(required = false) String search,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(defaultValue = "createdAt") String sortBy,
+            @RequestParam(defaultValue = "desc") String sortDir) {
+        try {
+            resolveUser(userId);
+
+            String sortField = "createdAt";
+            if ("updatedAt".equalsIgnoreCase(sortBy) || "name".equalsIgnoreCase(sortBy)) {
+                sortField = sortBy;
+            }
+
+            Sort.Direction direction = Sort.Direction.DESC;
+            if ("asc".equalsIgnoreCase(sortDir)) {
+                direction = Sort.Direction.ASC;
+            }
+
+            Sort sort = Sort.by(direction, sortField);
+            Pageable pageable = PageRequest.of(page, size, sort);
+
+            String cleanDatasetId = datasetId;
+            if (cleanDatasetId != null && (cleanDatasetId.isBlank() || "all".equalsIgnoreCase(cleanDatasetId))) {
+                cleanDatasetId = null;
+            }
+
+            String cleanSearch = search;
+            if (cleanSearch != null && !cleanSearch.isBlank()) {
+                cleanSearch = "%" + cleanSearch.trim().toLowerCase() + "%";
+            } else {
+                cleanSearch = null;
+            }
+
+            Page<Graph> graphs = graphRepository.searchGraphs(projectId, cleanDatasetId, cleanSearch, pageable);
+            Page<Map<String, Object>> responsePage = graphs.map(this::mapGraphToResponseMap);
+
+            return ResponseEntity.ok(responsePage);
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            LOGGER.severe("Failed to list graphs: " + e.getMessage());
+            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    @GetMapping("/{id}/edit-context")
+    public ResponseEntity<?> getEditContext(
+            @AuthenticationPrincipal String userId,
+            @PathVariable String id) {
+        try {
+            resolveUser(userId);
+
+            Graph graph = graphRepository.findById(id)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Graph not found"));
+
+            // Check config
+            GraphConfig config = graph.getConfig();
+            if (config == null) {
+                config = new GraphConfig();
+                config.setGraph(graph);
+                config.setyAxes("[]");
+                config.setDataLayout("long");
+                config.setDataColumns("[]");
+                config.setStyleOverrides("{}");
+                config.setConfigOverrides("{}");
+                config = graphConfigRepository.save(config);
+                graph.setConfig(config);
+            }
+
+            // Check subDataset
+            SubDataset subDataset = graph.getSubDataset();
+            if (subDataset == null) {
+                subDataset = new SubDataset();
+                subDataset.setDataset(graph.getDataset());
+                subDataset.setName("SubData for " + graph.getName());
+                
+                String uuid = UUID.randomUUID().toString();
+                String s3Key = "sub_datasets/sub_" + uuid + ".json";
+                
+                String skeleton = "{\"columns\":[],\"rows\":[]}";
+                s3Service.uploadBytes(bucket, s3Key, skeleton.getBytes(StandardCharsets.UTF_8), "application/json");
+                
+                subDataset.setFilePath(s3Key);
+                subDataset.setTableFormat("xy");
+                subDataset.setInternal(true);
+                
+                subDataset = subDatasetRepository.save(subDataset);
+                graph.setSubDataset(subDataset);
+                graphRepository.save(graph);
+            }
+
+            Map<String, Object> response = new LinkedHashMap<>();
+            
+            // Map Graph
+            Map<String, Object> graphMap = new LinkedHashMap<>();
+            graphMap.put("id", graph.getId());
+            graphMap.put("name", graph.getName());
+            graphMap.put("type", graph.getType());
+            graphMap.put("image_url", graph.getImageUrl());
+            graphMap.put("dataset_id", graph.getDataset().getId());
+            response.put("graph", graphMap);
+
+            // Map Config
+            Map<String, Object> configMap = new LinkedHashMap<>();
+            configMap.put("x_axis", config.getxAxis());
+            configMap.put("y_axes", parseJsonArray(config.getyAxes()));
+            configMap.put("grouping", config.getGrouping());
+            configMap.put("sample", config.getSample());
+            configMap.put("category", config.getCategory());
+            configMap.put("value", config.getValue());
+            configMap.put("data_layout", config.getDataLayout());
+            configMap.put("row_label", config.getRowLabel());
+            configMap.put("data_columns", parseJsonArray(config.getDataColumns()));
+            configMap.put("style_overrides", parseJsonObject(config.getStyleOverrides()));
+            configMap.put("config_overrides", parseJsonObject(config.getConfigOverrides()));
+            response.put("config", configMap);
+
+            // Map SubDataset
+            Map<String, Object> subMap = new LinkedHashMap<>();
+            subMap.put("id", subDataset.getId());
+            subMap.put("name", subDataset.getName());
+            subMap.put("file_path", subDataset.getFilePath());
+            subMap.put("table_format", subDataset.getTableFormat());
+            response.put("sub_dataset", subMap);
+
+            return ResponseEntity.ok(response);
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            LOGGER.severe("Failed to retrieve graph edit context: " + e.getMessage());
+            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    private Users resolveUser(String userId) {
+        return usersRepository.findById(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+    }
+
+    private Map<String, Object> mapGraphToResponseMap(Graph g) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("id", g.getId());
+        map.put("name", g.getName());
+        map.put("type", g.getType());
+        map.put("image_url", g.getImageUrl());
+        
+        SubDataset sub = g.getSubDataset();
+        if (sub != null) {
+            map.put("sub_dataset_id", sub.getId());
+            map.put("sub_dataset_name", sub.getName());
+            map.put("sub_dataset_file_path", sub.getFilePath());
+        } else {
+            map.put("sub_dataset_id", null);
+            map.put("sub_dataset_name", null);
+            map.put("sub_dataset_file_path", null);
+        }
+
+        Dataset dataset = g.getDataset();
+        map.put("dataset_id", dataset.getId());
+        map.put("dataset_name", dataset.getName());
+        map.put("project_id", dataset.getProjectId());
+        map.put("created_at", g.getCreatedAt() != null ? g.getCreatedAt().atZone(ZoneId.systemDefault()).toInstant().toString() : null);
+        map.put("updated_at", g.getUpdatedAt() != null ? g.getUpdatedAt().atZone(ZoneId.systemDefault()).toInstant().toString() : null);
+
+        return map;
+    }
+
+    private List<String> parseJsonArray(String json) {
+        if (json == null || json.isBlank()) {
+            return Collections.emptyList();
+        }
+        try {
+            JsonNode node = objectMapper.readTree(json);
+            if (node.isArray()) {
+                List<String> list = new ArrayList<>();
+                for (JsonNode item : node) {
+                    list.add(item.asText());
+                }
+                return list;
+            }
+        } catch (Exception e) {
+            // ignore
+        }
+        return Collections.emptyList();
+    }
+
+    private JsonNode parseJsonObject(String json) {
+        if (json == null || json.isBlank()) {
+            return objectMapper.createObjectNode();
+        }
+        try {
+            return objectMapper.readTree(json);
+        } catch (Exception e) {
+            return objectMapper.createObjectNode();
+        }
+    }
+
+    @PutMapping("/{id}")
+    public ResponseEntity<?> updateGraph(
+            @AuthenticationPrincipal String userId,
+            @PathVariable String id,
+            @RequestBody Map<String, Object> body) {
+        try {
+            resolveUser(userId);
+            Graph graph = graphRepository.findById(id)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Graph not found"));
+
+            if (body.containsKey("name")) {
+                graph.setName((String) body.get("name"));
+            }
+            if (body.containsKey("type")) {
+                graph.setType((String) body.get("type"));
+            }
+            if (body.containsKey("image_url") || body.containsKey("imageUrl") || body.containsKey("image")) {
+                String img = (String) body.get("image_url");
+                if (img == null) img = (String) body.get("imageUrl");
+                if (img == null) img = (String) body.get("image");
+                graph.setImageUrl(img);
+            }
+
+            // Update config
+            if (body.containsKey("config")) {
+                Map<String, Object> configVal = (Map<String, Object>) body.get("config");
+                GraphConfig config = graph.getConfig();
+                if (config == null) {
+                    config = new GraphConfig();
+                    config.setGraph(graph);
+                }
+                config.setxAxis((String) configVal.get("xAxis"));
+                
+                Object yAxesObj = configVal.get("yAxes");
+                if (yAxesObj instanceof List) {
+                    config.setyAxes(objectMapper.writeValueAsString(yAxesObj));
+                }
+                config.setGrouping((String) configVal.get("grouping"));
+                config.setSample((String) configVal.get("sample"));
+                config.setCategory((String) configVal.get("category"));
+                config.setValue((String) configVal.get("value"));
+                config.setDataLayout((String) configVal.get("dataLayout"));
+                config.setRowLabel((String) configVal.get("rowLabel"));
+
+                Object dataCols = configVal.get("dataColumns");
+                if (dataCols instanceof List) {
+                    config.setDataColumns(objectMapper.writeValueAsString(dataCols));
+                }
+                
+                Object styleObj = body.get("styleOverrides");
+                if (styleObj == null) styleObj = configVal.get("styleOverrides");
+                if (styleObj != null) {
+                    config.setStyleOverrides(objectMapper.writeValueAsString(styleObj));
+                }
+
+                graphConfigRepository.save(config);
+            }
+
+            // Update filters
+            if (body.containsKey("filters")) {
+                graph.getFilters().clear();
+                List<Map<String, Object>> filtersVal = (List<Map<String, Object>>) body.get("filters");
+                if (filtersVal != null) {
+                    for (Map<String, Object> fMap : filtersVal) {
+                        String col = (String) fMap.get("column");
+                        List<String> selectedVals = (List<String>) fMap.get("selectedValues");
+                        if (col == null || selectedVals == null) continue;
+
+                        GraphFilter gf = new GraphFilter();
+                        gf.setGraph(graph);
+                        gf.setColumnName(col);
+                        gf.setOperator("IN");
+                        gf.setFilterValue(objectMapper.writeValueAsString(selectedVals));
+                        graph.getFilters().add(gf);
+                    }
+                }
+            }
+
+            graph = graphRepository.save(graph);
+            return ResponseEntity.ok(mapGraphToResponseMap(graph));
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            LOGGER.severe("Failed to update graph " + id + ": " + e.getMessage());
+            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<?> deleteGraph(
+            @AuthenticationPrincipal String userId,
+            @PathVariable String id) {
+        try {
+            resolveUser(userId);
+            Graph graph = graphRepository.findById(id)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Graph not found"));
+            graphRepository.delete(graph);
+            return ResponseEntity.noContent().build();
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            LOGGER.severe("Failed to delete graph " + id + ": " + e.getMessage());
+            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+        }
+    }
+}
