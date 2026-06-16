@@ -31,6 +31,7 @@ public class GraphController {
 
     private final GraphRepository graphRepository;
     private final GraphConfigRepository graphConfigRepository;
+    private final GraphStyleOverrideRepository graphStyleOverrideRepository;
     private final SubDatasetRepository subDatasetRepository;
     private final UsersRepository usersRepository;
     private final S3Service s3Service;
@@ -39,12 +40,14 @@ public class GraphController {
 
     public GraphController(GraphRepository graphRepository,
                            GraphConfigRepository graphConfigRepository,
+                           GraphStyleOverrideRepository graphStyleOverrideRepository,
                            SubDatasetRepository subDatasetRepository,
                            UsersRepository usersRepository,
                            S3Service s3Service,
                            @Value("${s3.bucket:protein-assets}") String bucket) {
         this.graphRepository = graphRepository;
         this.graphConfigRepository = graphConfigRepository;
+        this.graphStyleOverrideRepository = graphStyleOverrideRepository;
         this.subDatasetRepository = subDatasetRepository;
         this.usersRepository = usersRepository;
         this.s3Service = s3Service;
@@ -118,9 +121,6 @@ public class GraphController {
                 config.setGraph(graph);
                 config.setyAxes("[]");
                 config.setDataLayout("long");
-                config.setDataColumns("[]");
-                config.setStyleOverrides("{}");
-                config.setConfigOverrides("{}");
                 config = graphConfigRepository.save(config);
                 graph.setConfig(config);
             }
@@ -156,6 +156,19 @@ public class GraphController {
             graphMap.put("type", graph.getType());
             graphMap.put("image_url", graph.getImageUrl());
             graphMap.put("dataset_id", graph.getDataset().getId());
+
+            List<Map<String, Object>> filtersList = new ArrayList<>();
+            if (graph.getFilters() != null) {
+                for (GraphFilter gf : graph.getFilters()) {
+                    Map<String, Object> fMap = new LinkedHashMap<>();
+                    fMap.put("column", gf.getColumnName());
+                    fMap.put("operator", gf.getOperator());
+                    fMap.put("selectedValues", parseJsonArray(gf.getFilterValue()));
+                    filtersList.add(fMap);
+                }
+            }
+            graphMap.put("filters", filtersList);
+
             response.put("graph", graphMap);
 
             // Map Config
@@ -163,14 +176,10 @@ public class GraphController {
             configMap.put("x_axis", config.getxAxis());
             configMap.put("y_axes", parseJsonArray(config.getyAxes()));
             configMap.put("grouping", config.getGrouping());
-            configMap.put("sample", config.getSample());
             configMap.put("category", config.getCategory());
             configMap.put("value", config.getValue());
             configMap.put("data_layout", config.getDataLayout());
-            configMap.put("row_label", config.getRowLabel());
-            configMap.put("data_columns", parseJsonArray(config.getDataColumns()));
-            configMap.put("style_overrides", parseJsonObject(config.getStyleOverrides()));
-            configMap.put("config_overrides", parseJsonObject(config.getConfigOverrides()));
+            configMap.put("style_overrides", mapStyleOverrideToMap(config.getStyleOverride()));
             response.put("config", configMap);
 
             // Map SubDataset
@@ -219,6 +228,18 @@ public class GraphController {
         map.put("project_id", dataset.getProjectId());
         map.put("created_at", g.getCreatedAt() != null ? g.getCreatedAt().atZone(ZoneId.systemDefault()).toInstant().toString() : null);
         map.put("updated_at", g.getUpdatedAt() != null ? g.getUpdatedAt().atZone(ZoneId.systemDefault()).toInstant().toString() : null);
+
+        List<Map<String, Object>> filtersList = new ArrayList<>();
+        if (g.getFilters() != null) {
+            for (GraphFilter gf : g.getFilters()) {
+                Map<String, Object> fMap = new LinkedHashMap<>();
+                fMap.put("column", gf.getColumnName());
+                fMap.put("operator", gf.getOperator());
+                fMap.put("selectedValues", parseJsonArray(gf.getFilterValue()));
+                filtersList.add(fMap);
+            }
+        }
+        map.put("filters", filtersList);
 
         return map;
     }
@@ -277,9 +298,11 @@ public class GraphController {
             }
 
             // Update config
+            GraphConfig config = graph.getConfig();
+            boolean configModified = false;
+
             if (body.containsKey("config")) {
                 Map<String, Object> configVal = (Map<String, Object>) body.get("config");
-                GraphConfig config = graph.getConfig();
                 if (config == null) {
                     config = new GraphConfig();
                     config.setGraph(graph);
@@ -291,23 +314,28 @@ public class GraphController {
                     config.setyAxes(objectMapper.writeValueAsString(yAxesObj));
                 }
                 config.setGrouping((String) configVal.get("grouping"));
-                config.setSample((String) configVal.get("sample"));
                 config.setCategory((String) configVal.get("category"));
                 config.setValue((String) configVal.get("value"));
                 config.setDataLayout((String) configVal.get("dataLayout"));
-                config.setRowLabel((String) configVal.get("rowLabel"));
+                configModified = true;
+            }
 
-                Object dataCols = configVal.get("dataColumns");
-                if (dataCols instanceof List) {
-                    config.setDataColumns(objectMapper.writeValueAsString(dataCols));
-                }
-                
-                Object styleObj = body.get("styleOverrides");
-                if (styleObj == null) styleObj = configVal.get("styleOverrides");
-                if (styleObj != null) {
-                    config.setStyleOverrides(objectMapper.writeValueAsString(styleObj));
-                }
+            Object styleObj = body.get("styleOverrides");
+            if (styleObj == null && body.containsKey("config")) {
+                Map<String, Object> configVal = (Map<String, Object>) body.get("config");
+                styleObj = configVal.get("styleOverrides");
+            }
 
+            if (styleObj != null) {
+                if (config == null) {
+                    config = new GraphConfig();
+                    config.setGraph(graph);
+                }
+                saveOrUpdateStyleOverride(config, styleObj);
+                configModified = true;
+            }
+
+            if (config != null && configModified) {
                 graphConfigRepository.save(config);
             }
 
@@ -357,5 +385,132 @@ public class GraphController {
             LOGGER.severe("Failed to delete graph " + id + ": " + e.getMessage());
             return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
         }
+    }
+
+    private Map<String, Object> mapStyleOverrideToMap(GraphStyleOverride style) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        if (style == null) {
+            return map;
+        }
+        if (style.getTitle() != null) map.put("title", style.getTitle());
+        
+        // Output camelCase
+        if (style.getxLabel() != null) map.put("xLabel", style.getxLabel());
+        if (style.getyLabel() != null) map.put("yLabel", style.getyLabel());
+        if (style.getCategoryLabel() != null) map.put("categoryLabel", style.getCategoryLabel());
+        if (style.getValueLabel() != null) map.put("valueLabel", style.getValueLabel());
+        if (style.getTitleFontSize() != null) map.put("titleFontSize", style.getTitleFontSize());
+        if (style.getTitleFontWeight() != null) map.put("titleFontWeight", style.getTitleFontWeight());
+        if (style.getAxisFontSize() != null) map.put("axisFontSize", style.getAxisFontSize());
+        if (style.getAxisFontWeight() != null) map.put("axisFontWeight", style.getAxisFontWeight());
+        if (style.getTickFontSize() != null) map.put("tickFontSize", style.getTickFontSize());
+        if (style.getSelectedPalette() != null) map.put("selectedPalette", style.getSelectedPalette());
+        if (style.getBgColor() != null) map.put("bgColor", style.getBgColor());
+        if (style.getGridColor() != null) map.put("gridColor", style.getGridColor());
+        if (style.getShowGrid() != null) map.put("showGrid", style.getShowGrid());
+        if (style.getLegendPosition() != null) map.put("legendPosition", style.getLegendPosition());
+        if (style.getTextColor() != null) map.put("textColor", style.getTextColor());
+        if (style.getFontFamily() != null) map.put("fontFamily", style.getFontFamily());
+        if (style.getFontStyle() != null) map.put("fontStyle", style.getFontStyle());
+        
+        if (style.getColors() != null) {
+            map.put("colors", parseJsonArray(style.getColors()));
+        }
+        return map;
+    }
+
+    private void saveOrUpdateStyleOverride(GraphConfig config, Object styleObj) {
+        if (styleObj == null) {
+            return;
+        }
+
+        Map<?, ?> styleMap;
+        if (styleObj instanceof Map) {
+            styleMap = (Map<?, ?>) styleObj;
+        } else {
+            try {
+                styleMap = objectMapper.convertValue(styleObj, Map.class);
+            } catch (Exception e) {
+                LOGGER.warning("Failed to convert style overrides object: " + e.getMessage());
+                return;
+            }
+        }
+
+        GraphStyleOverride style = config.getStyleOverride();
+        if (style == null) {
+            style = new GraphStyleOverride();
+            style.setGraphConfig(config);
+            config.setStyleOverride(style);
+        }
+
+        style.setTitle(getStringValue(styleMap, "title", "title"));
+        style.setxLabel(getStringValue(styleMap, "xLabel", "x_label"));
+        style.setyLabel(getStringValue(styleMap, "yLabel", "y_label"));
+        style.setCategoryLabel(getStringValue(styleMap, "categoryLabel", "category_label"));
+        style.setValueLabel(getStringValue(styleMap, "valueLabel", "value_label"));
+        style.setTitleFontSize(getIntegerValue(styleMap, "titleFontSize", "title_fontsize"));
+        style.setTitleFontWeight(getStringValue(styleMap, "titleFontWeight", "title_fontweight"));
+        style.setAxisFontSize(getIntegerValue(styleMap, "axisFontSize", "axis_fontsize"));
+        style.setAxisFontWeight(getStringValue(styleMap, "axisFontWeight", "axis_fontweight"));
+        style.setTickFontSize(getIntegerValue(styleMap, "tickFontSize", "tick_fontsize"));
+        style.setSelectedPalette(getStringValue(styleMap, "selectedPalette", "selected_palette"));
+        style.setBgColor(getStringValue(styleMap, "bgColor", "bg_color"));
+        style.setGridColor(getStringValue(styleMap, "gridColor", "grid_color"));
+        style.setShowGrid(getBooleanValue(styleMap, "showGrid", "show_grid"));
+        style.setLegendPosition(getStringValue(styleMap, "legendPosition", "legend_position"));
+        style.setTextColor(getStringValue(styleMap, "textColor", "text_color"));
+        style.setFontFamily(getStringValue(styleMap, "fontFamily", "font_family"));
+        style.setFontStyle(getStringValue(styleMap, "fontStyle", "font_style"));
+
+        Object colorsObj = styleMap.get("colors");
+        if (colorsObj != null) {
+            try {
+                style.setColors(objectMapper.writeValueAsString(colorsObj));
+            } catch (Exception e) {
+                LOGGER.warning("Failed to serialize colors array: " + e.getMessage());
+            }
+        } else {
+            style.setColors(null);
+        }
+
+        graphStyleOverrideRepository.save(style);
+    }
+
+    private String getStringValue(Map<?, ?> map, String camelKey, String snakeKey) {
+        Object val = map.get(camelKey);
+        if (val == null) {
+            val = map.get(snakeKey);
+        }
+        return val != null ? val.toString() : null;
+    }
+
+    private Integer getIntegerValue(Map<?, ?> map, String camelKey, String snakeKey) {
+        Object val = map.get(camelKey);
+        if (val == null) {
+            val = map.get(snakeKey);
+        }
+        if (val instanceof Number) {
+            return ((Number) val).intValue();
+        } else if (val != null) {
+            try {
+                return Integer.parseInt(val.toString());
+            } catch (NumberFormatException e) {
+                // ignore
+            }
+        }
+        return null;
+    }
+
+    private Boolean getBooleanValue(Map<?, ?> map, String camelKey, String snakeKey) {
+        Object val = map.get(camelKey);
+        if (val == null) {
+            val = map.get(snakeKey);
+        }
+        if (val instanceof Boolean) {
+            return (Boolean) val;
+        } else if (val != null) {
+            return Boolean.parseBoolean(val.toString());
+        }
+        return null;
     }
 }

@@ -16,6 +16,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.transaction.annotation.Transactional;
 
 import org.apache.poi.ss.usermodel.*;
 import java.io.InputStream;
@@ -28,6 +29,7 @@ import java.util.logging.Logger;
 
 @RestController
 @RequestMapping("/datasets")
+@Transactional
 public class DatasetController {
 
     private static final Logger LOGGER = Logger.getLogger(DatasetController.class.getName());
@@ -39,7 +41,9 @@ public class DatasetController {
     private final GraphRepository graphRepository;
     private final SubDatasetRepository subDatasetRepository;
     private final GraphConfigRepository graphConfigRepository;
+    private final GraphStyleOverrideRepository graphStyleOverrideRepository;
     private final GraphFilterRepository graphFilterRepository;
+    private final SheetColumnTypeRepository sheetColumnTypeRepository;
     private final S3Service s3Service;
     private final String bucket;
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -51,7 +55,9 @@ public class DatasetController {
                              GraphRepository graphRepository,
                              SubDatasetRepository subDatasetRepository,
                              GraphConfigRepository graphConfigRepository,
+                             GraphStyleOverrideRepository graphStyleOverrideRepository,
                              GraphFilterRepository graphFilterRepository,
+                             SheetColumnTypeRepository sheetColumnTypeRepository,
                              S3Service s3Service,
                              @Value("${s3.bucket:protein-assets}") String bucket) {
         this.datasetRepository = datasetRepository;
@@ -61,7 +67,9 @@ public class DatasetController {
         this.graphRepository = graphRepository;
         this.subDatasetRepository = subDatasetRepository;
         this.graphConfigRepository = graphConfigRepository;
+        this.graphStyleOverrideRepository = graphStyleOverrideRepository;
         this.graphFilterRepository = graphFilterRepository;
+        this.sheetColumnTypeRepository = sheetColumnTypeRepository;
         this.s3Service = s3Service;
         this.bucket = bucket;
     }
@@ -153,6 +161,9 @@ public class DatasetController {
 
             if (body.containsKey("project_metadata")) {
                 Map<String, Object> metaMap = (Map<String, Object>) body.get("project_metadata");
+                if (metaMap.containsKey("columnTypes")) {
+                    saveSheetColumnTypes(dataset.getId(), metaMap.get("columnTypes"));
+                }
                 if (metaMap.containsKey("items")) {
                     List<Map<String, Object>> items = (List<Map<String, Object>>) metaMap.get("items");
                     syncSubdatasetsAndGraphs(dataset, items);
@@ -178,6 +189,80 @@ public class DatasetController {
             throw e;
         } catch (Exception e) {
             LOGGER.severe("Failed to get dataset " + id + ": " + e.getMessage());
+            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    @GetMapping("/{id}/columns-metadata")
+    public ResponseEntity<?> getColumnsMetadata(
+            @AuthenticationPrincipal String userId,
+            @PathVariable String id) {
+        try {
+            Users user = resolveUser(userId);
+            Optional<Dataset> optDataset = datasetRepository.findById(id);
+            if (optDataset.isPresent()) {
+                Dataset dataset = optDataset.get();
+                if (!dataset.getOwner().getId().equals(user.getId())) {
+                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Access denied"));
+                }
+                return ResponseEntity.ok(getOrDeriveColumnTypes(dataset));
+            }
+
+            Optional<SubDataset> optSub = subDatasetRepository.findById(id);
+            if (optSub.isPresent()) {
+                SubDataset sd = optSub.get();
+                if (!sd.getDataset().getOwner().getId().equals(user.getId())) {
+                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Access denied"));
+                }
+
+                List<SheetColumnType> scts = sheetColumnTypeRepository.findBySheetId(sd.getId());
+                List<Map<String, Object>> columnTypes = new ArrayList<>();
+                for (SheetColumnType sct : scts) {
+                    Map<String, Object> ctMap = new LinkedHashMap<>();
+                    ctMap.put("name", sct.getColumnName());
+                    ctMap.put("type", sct.getColumnType());
+                    columnTypes.add(ctMap);
+                }
+
+                if (columnTypes.isEmpty()) {
+                    List<String> subCols = new ArrayList<>();
+                    List<Map<String, Object>> subRows = new ArrayList<>();
+                    try {
+                        if (sd.getFilePath() != null && sd.getFilePath().startsWith("sub_datasets/")) {
+                            try (InputStream is = s3Service.downloadFile(bucket, sd.getFilePath())) {
+                                JsonNode s3Node = objectMapper.readTree(is);
+                                if (s3Node.has("columns")) {
+                                    for (JsonNode node : s3Node.get("columns")) {
+                                        subCols.add(node.asText());
+                                    }
+                                }
+                                if (s3Node.has("rows")) {
+                                    for (JsonNode node : s3Node.get("rows")) {
+                                        subRows.add(objectMapper.convertValue(node, Map.class));
+                                    }
+                                }
+                            }
+                        }
+                    } catch (Exception e) {
+                        // ignore
+                    }
+                    columnTypes = detectColumnTypes(subCols, subRows);
+                    for (Map<String, Object> map : columnTypes) {
+                        SheetColumnType sct = new SheetColumnType();
+                        sct.setSheetId(sd.getId());
+                        sct.setColumnName(map.get("name").toString());
+                        sct.setColumnType(map.get("type").toString());
+                        sheetColumnTypeRepository.save(sct);
+                    }
+                }
+                return ResponseEntity.ok(columnTypes);
+            }
+
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Dataset/SubDataset not found"));
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            LOGGER.severe("Failed to get columns-metadata for " + id + ": " + e.getMessage());
             return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
         }
     }
@@ -268,13 +353,22 @@ public class DatasetController {
 
             if (body.containsKey("project_metadata")) {
                 Map<String, Object> metaMap = (Map<String, Object>) body.get("project_metadata");
+                if (metaMap.containsKey("columnTypes")) {
+                    saveSheetColumnTypes(dataset.getId(), metaMap.get("columnTypes"));
+                }
                 if (metaMap.containsKey("items")) {
                     List<Map<String, Object>> items = (List<Map<String, Object>>) metaMap.get("items");
                     syncSubdatasetsAndGraphs(dataset, items);
                 }
             }
 
-            return ResponseEntity.ok(parseDatasetToMap(dataset));
+            Map<String, Object> response = new LinkedHashMap<>();
+            response.put("id", dataset.getId());
+            response.put("name", dataset.getName());
+            response.put("project_id", dataset.getProjectId());
+            response.put("updated_at", dataset.getUpdatedAt().toString());
+
+            return ResponseEntity.ok(response);
         } catch (ResponseStatusException e) {
             throw e;
         } catch (Exception e) {
@@ -325,7 +419,6 @@ public class DatasetController {
                 sheetMap.put("project_id", d.getProjectId());
 
                 List<String> columns = new ArrayList<>();
-                List<String> columnTypes = new ArrayList<>();
                 String tableFormat = d.getTableFormat() != null ? d.getTableFormat() : "xy";
 
                 try {
@@ -337,11 +430,6 @@ public class DatasetController {
                                     columns.add(node.asText());
                                 }
                             }
-                            if (s3Node.has("columnTypes")) {
-                                for (JsonNode node : s3Node.get("columnTypes")) {
-                                    columnTypes.add(node.asText());
-                                }
-                            }
                         }
                     }
                 } catch (Exception e) {
@@ -350,7 +438,7 @@ public class DatasetController {
 
                 Map<String, Object> metaMap = new LinkedHashMap<>();
                 metaMap.put("columns", columns);
-                metaMap.put("columnTypes", columnTypes);
+                metaMap.put("columnTypes", getOrDeriveColumnTypes(d));
                 metaMap.put("tableFormat", tableFormat);
                 sheetMap.put("project_metadata", metaMap);
 
@@ -651,7 +739,8 @@ public class DatasetController {
         sheetMap.put("subdatasetcolumnname", headers);
         sheetMap.put("data", dataRows);
         sheetMap.put("columns", headers);
-        sheetMap.put("columnTypes", Collections.emptyList());
+        List<Map<String, Object>> detectedTypes = detectColumnTypes(headers, dataRows);
+        sheetMap.put("columnTypes", detectedTypes);
         sheetMap.put("graphs", Collections.emptyList());
         sheetMap.put("analyses", Collections.emptyList());
 
@@ -666,7 +755,15 @@ public class DatasetController {
         dataset.setFilePath(s3Key);
         dataset.setTableFormat("xy");
 
-        datasetRepository.save(dataset);
+        dataset = datasetRepository.save(dataset);
+
+        for (Map<String, Object> map : detectedTypes) {
+            SheetColumnType sct = new SheetColumnType();
+            sct.setSheetId(dataset.getId());
+            sct.setColumnName(map.get("name").toString());
+            sct.setColumnType(map.get("type").toString());
+            sheetColumnTypeRepository.save(sct);
+        }
     }
 
     @GetMapping("/image")
@@ -747,7 +844,28 @@ public class DatasetController {
 
                 subDataset = subDatasetRepository.save(subDataset);
 
-                List<Map<String, Object>> graphsVal = (List<Map<String, Object>>) item.get("graphs");
+            // Inherit column types from parent dataset
+            List<Map<String, Object>> parentColTypesList = getOrDeriveColumnTypes(dataset);
+            List<String> subCols = (List<String>) item.get("subdatasetcolumnname");
+            if (subCols != null) {
+                sheetColumnTypeRepository.deleteBySheetId(subDataset.getId());
+                for (String colName : subCols) {
+                    String matchedType = "category"; // default
+                    for (Map<String, Object> pct : parentColTypesList) {
+                        if (pct.get("name") != null && pct.get("name").toString().equals(colName) && pct.get("type") != null) {
+                            matchedType = pct.get("type").toString();
+                            break;
+                        }
+                    }
+                    SheetColumnType sct = new SheetColumnType();
+                    sct.setSheetId(subDataset.getId());
+                    sct.setColumnName(colName);
+                    sct.setColumnType(matchedType);
+                    sheetColumnTypeRepository.save(sct);
+                }
+            }
+
+            List<Map<String, Object>> graphsVal = (List<Map<String, Object>>) item.get("graphs");
                 if (graphsVal != null) {
                     for (Map<String, Object> gMap : graphsVal) {
                         String graphId = (String) gMap.get("id");
@@ -793,35 +911,14 @@ public class DatasetController {
                             }
 
                             config.setGrouping((String) configVal.get("grouping"));
-                            config.setSample((String) configVal.get("sample"));
                             config.setCategory((String) configVal.get("category"));
                             config.setValue((String) configVal.get("value"));
                             config.setDataLayout((String) configVal.get("dataLayout"));
-                            config.setRowLabel((String) configVal.get("rowLabel"));
-
-                            Object dataCols = configVal.get("dataColumns");
-                            if (dataCols instanceof List) {
-                                try {
-                                    config.setDataColumns(objectMapper.writeValueAsString(dataCols));
-                                } catch (Exception e) {
-                                    config.setDataColumns("[]");
-                                }
-                            } else {
-                                config.setDataColumns("[]");
-                            }
 
                             Object styleObj = gMap.get("styleOverrides");
                             if (styleObj != null) {
-                                try {
-                                    config.setStyleOverrides(objectMapper.writeValueAsString(styleObj));
-                                } catch (Exception e) {
-                                    config.setStyleOverrides("{}");
-                                }
-                            } else {
-                                config.setStyleOverrides("{}");
+                                saveOrUpdateStyleOverride(config, styleObj);
                             }
-
-                            config.setConfigOverrides("{}");
 
                             graphConfigRepository.save(config);
                         }
@@ -889,7 +986,6 @@ public class DatasetController {
         map.put("project_id", d.getProjectId());
 
         List<String> columns = new ArrayList<>();
-        List<String> columnTypes = new ArrayList<>();
         String tableFormat = d.getTableFormat() != null ? d.getTableFormat() : "xy";
 
         try {
@@ -901,11 +997,6 @@ public class DatasetController {
                             columns.add(node.asText());
                         }
                     }
-                    if (s3Node.has("columnTypes")) {
-                        for (JsonNode node : s3Node.get("columnTypes")) {
-                            columnTypes.add(node.asText());
-                        }
-                    }
                 }
             }
         } catch (Exception e) {
@@ -914,8 +1005,10 @@ public class DatasetController {
 
         Map<String, Object> metaMap = new LinkedHashMap<>();
         metaMap.put("columns", columns);
-        metaMap.put("columnTypes", columnTypes);
+        
+        metaMap.put("columnTypes", getOrDeriveColumnTypes(d));
         metaMap.put("tableFormat", tableFormat);
+        metaMap.put("items", buildItemsList(d));
         map.put("project_metadata", metaMap);
 
         map.put("created_at", d.getCreatedAt().toString());
@@ -935,5 +1028,335 @@ public class DatasetController {
         map.put("created_at", a.getCreatedAt().toString());
         map.put("dataset_id", a.getDataset().getId());
         return map;
+    }
+
+    private void saveSheetColumnTypes(String sheetId, Object columnTypesVal) {
+        if (columnTypesVal instanceof List) {
+            sheetColumnTypeRepository.deleteBySheetId(sheetId);
+            List<?> list = (List<?>) columnTypesVal;
+            for (Object obj : list) {
+                if (obj instanceof Map) {
+                    Map<?, ?> map = (Map<?, ?>) obj;
+                    Object name = map.get("name");
+                    Object type = map.get("type");
+                    if (name != null && type != null) {
+                        SheetColumnType sct = new SheetColumnType();
+                        sct.setSheetId(sheetId);
+                        sct.setColumnName(name.toString());
+                        sct.setColumnType(type.toString());
+                        sheetColumnTypeRepository.save(sct);
+                    }
+                }
+            }
+        }
+    }
+
+    private List<Map<String, Object>> detectColumnTypes(List<String> headers, List<Map<String, Object>> dataRows) {
+        List<Map<String, Object>> columnTypes = new ArrayList<>();
+        if (headers == null) return columnTypes;
+        for (String col : headers) {
+            int totalCount = 0;
+            int numCount = 0;
+            int limit = Math.min(100, dataRows.size());
+            for (int i = 0; i < limit; i++) {
+                Map<String, Object> row = dataRows.get(i);
+                Object valObj = row.get(col);
+                if (valObj != null) {
+                    String valStr = valObj.toString().trim();
+                    if (!valStr.isEmpty()) {
+                        totalCount++;
+                        try {
+                            Double.parseDouble(valStr);
+                            numCount++;
+                        } catch (NumberFormatException e) {
+                            // not a number
+                        }
+                    }
+                }
+            }
+            String type = "category";
+            if (totalCount > 0) {
+                double ratio = (double) numCount / totalCount;
+                if (ratio > 0.8) {
+                    type = "continuous";
+                }
+            }
+            Map<String, Object> map = new LinkedHashMap<>();
+            map.put("name", col);
+            map.put("type", type);
+            columnTypes.add(map);
+        }
+        return columnTypes;
+    }
+
+    private List<Map<String, Object>> getOrDeriveColumnTypes(Dataset d) {
+        List<Map<String, Object>> columnTypes = new ArrayList<>();
+        List<SheetColumnType> scts = sheetColumnTypeRepository.findBySheetId(d.getId());
+        for (SheetColumnType sct : scts) {
+            Map<String, Object> ctMap = new LinkedHashMap<>();
+            ctMap.put("name", sct.getColumnName());
+            ctMap.put("type", sct.getColumnType());
+            columnTypes.add(ctMap);
+        }
+        if (!columnTypes.isEmpty()) {
+            return columnTypes;
+        }
+
+        try {
+            if (d.getFilePath() != null && d.getFilePath().startsWith("datasets/")) {
+                try (InputStream is = s3Service.downloadFile(bucket, d.getFilePath())) {
+                    JsonNode s3Node = objectMapper.readTree(is);
+                    List<String> columns = new ArrayList<>();
+                    if (s3Node.has("columns")) {
+                        for (JsonNode node : s3Node.get("columns")) {
+                            columns.add(node.asText());
+                        }
+                    }
+                    if (s3Node.has("columnTypes")) {
+                        for (JsonNode node : s3Node.get("columnTypes")) {
+                            if (node.isObject() && node.has("name") && node.has("type")) {
+                                Map<String, Object> ctMap = new LinkedHashMap<>();
+                                ctMap.put("name", node.get("name").asText());
+                                ctMap.put("type", node.get("type").asText());
+                                columnTypes.add(ctMap);
+                            }
+                        }
+                    }
+                    if (!columnTypes.isEmpty()) {
+                        for (Map<String, Object> map : columnTypes) {
+                            SheetColumnType sct = new SheetColumnType();
+                            sct.setSheetId(d.getId());
+                            sct.setColumnName(map.get("name").toString());
+                            sct.setColumnType(map.get("type").toString());
+                            sheetColumnTypeRepository.save(sct);
+                        }
+                        return columnTypes;
+                    }
+
+                    List<Map<String, Object>> dataRows = new ArrayList<>();
+                    JsonNode dataNode = s3Node.has("data") ? s3Node.get("data") : s3Node.get("subdatasetdata");
+                    if (dataNode != null && dataNode.isArray()) {
+                        for (JsonNode rowNode : dataNode) {
+                            dataRows.add(objectMapper.convertValue(rowNode, Map.class));
+                        }
+                    }
+                    columnTypes = detectColumnTypes(columns, dataRows);
+                    for (Map<String, Object> map : columnTypes) {
+                        SheetColumnType sct = new SheetColumnType();
+                        sct.setSheetId(d.getId());
+                        sct.setColumnName(map.get("name").toString());
+                        sct.setColumnType(map.get("type").toString());
+                        sheetColumnTypeRepository.save(sct);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            // ignore
+        }
+        return columnTypes;
+    }
+
+    private List<Map<String, Object>> buildItemsList(Dataset dataset) {
+        List<Map<String, Object>> items = new ArrayList<>();
+        List<SubDataset> subDatasets = subDatasetRepository.findByDatasetId(dataset.getId());
+        for (SubDataset sd : subDatasets) {
+            Map<String, Object> itemMap = new LinkedHashMap<>();
+            itemMap.put("id", sd.getId());
+            itemMap.put("subdatasetname", sd.getName());
+            itemMap.put("tableFormat", sd.getTableFormat());
+            itemMap.put("isInternal", sd.isInternal());
+
+            List<String> subCols = new ArrayList<>();
+            List<Map<String, Object>> subRows = new ArrayList<>();
+            try {
+                if (sd.getFilePath() != null && sd.getFilePath().startsWith("sub_datasets/")) {
+                    try (InputStream is = s3Service.downloadFile(bucket, sd.getFilePath())) {
+                        JsonNode s3Node = objectMapper.readTree(is);
+                        if (s3Node.has("columns")) {
+                            for (JsonNode node : s3Node.get("columns")) {
+                                subCols.add(node.asText());
+                            }
+                        }
+                        if (s3Node.has("rows")) {
+                            for (JsonNode node : s3Node.get("rows")) {
+                                subRows.add(objectMapper.convertValue(node, Map.class));
+                            }
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                // ignore
+            }
+            itemMap.put("subdatasetcolumnname", subCols);
+            itemMap.put("subdatasetdata", subRows);
+
+            // Get columnTypes from database
+            List<SheetColumnType> scts = sheetColumnTypeRepository.findBySheetId(sd.getId());
+            List<Map<String, Object>> columnTypes = new ArrayList<>();
+            for (SheetColumnType sct : scts) {
+                Map<String, Object> ctMap = new LinkedHashMap<>();
+                ctMap.put("name", sct.getColumnName());
+                ctMap.put("type", sct.getColumnType());
+                columnTypes.add(ctMap);
+            }
+            itemMap.put("columnTypes", columnTypes);
+
+            // Get graphs for this subsheet
+            List<Graph> graphs = graphRepository.findByDatasetId(dataset.getId());
+            List<Map<String, Object>> graphsList = new ArrayList<>();
+            for (Graph g : graphs) {
+                if (g.getSubDataset() != null && g.getSubDataset().getId().equals(sd.getId())) {
+                    Map<String, Object> gMap = new LinkedHashMap<>();
+                    gMap.put("id", g.getId());
+                    gMap.put("name", g.getName());
+                    gMap.put("type", g.getType());
+                    gMap.put("image", g.getImageUrl());
+
+                    List<Map<String, Object>> filtersList = new ArrayList<>();
+                    if (g.getFilters() != null) {
+                        for (GraphFilter gf : g.getFilters()) {
+                            Map<String, Object> fMap = new LinkedHashMap<>();
+                            fMap.put("column", gf.getColumnName());
+                            fMap.put("operator", gf.getOperator());
+                            fMap.put("selectedValues", parseJsonArray(gf.getFilterValue()));
+                            filtersList.add(fMap);
+                        }
+                    }
+                    gMap.put("filters", filtersList);
+                    
+                    GraphConfig config = g.getConfig();
+                    if (config != null) {
+                        Map<String, Object> configMap = new LinkedHashMap<>();
+                        configMap.put("xAxis", config.getxAxis());
+                        configMap.put("yAxes", parseJsonArray(config.getyAxes()));
+                        configMap.put("grouping", config.getGrouping());
+                        configMap.put("category", config.getCategory());
+                        configMap.put("value", config.getValue());
+                        configMap.put("dataLayout", config.getDataLayout());
+                        gMap.put("config", configMap);
+                    }
+                    graphsList.add(gMap);
+                }
+            }
+            itemMap.put("graphs", graphsList);
+            itemMap.put("analyses", Collections.emptyList());
+
+            items.add(itemMap);
+        }
+        return items;
+    }
+
+    private List<String> parseJsonArray(String json) {
+        if (json == null || json.isBlank()) {
+            return Collections.emptyList();
+        }
+        try {
+            JsonNode node = objectMapper.readTree(json);
+            if (node.isArray()) {
+                List<String> list = new ArrayList<>();
+                for (JsonNode item : node) {
+                    list.add(item.asText());
+                }
+                return list;
+            }
+        } catch (Exception e) {
+            // ignore
+        }
+        return Collections.emptyList();
+    }
+
+    private void saveOrUpdateStyleOverride(GraphConfig config, Object styleObj) {
+        if (styleObj == null) {
+            return;
+        }
+
+        Map<?, ?> styleMap;
+        if (styleObj instanceof Map) {
+            styleMap = (Map<?, ?>) styleObj;
+        } else {
+            try {
+                styleMap = objectMapper.convertValue(styleObj, Map.class);
+            } catch (Exception e) {
+                LOGGER.warning("Failed to convert style overrides object: " + e.getMessage());
+                return;
+            }
+        }
+
+        GraphStyleOverride style = config.getStyleOverride();
+        if (style == null) {
+            style = new GraphStyleOverride();
+            style.setGraphConfig(config);
+            config.setStyleOverride(style);
+        }
+
+        style.setTitle(getStringValue(styleMap, "title", "title"));
+        style.setxLabel(getStringValue(styleMap, "xLabel", "x_label"));
+        style.setyLabel(getStringValue(styleMap, "yLabel", "y_label"));
+        style.setCategoryLabel(getStringValue(styleMap, "categoryLabel", "category_label"));
+        style.setValueLabel(getStringValue(styleMap, "valueLabel", "value_label"));
+        style.setTitleFontSize(getIntegerValue(styleMap, "titleFontSize", "title_fontsize"));
+        style.setTitleFontWeight(getStringValue(styleMap, "titleFontWeight", "title_fontweight"));
+        style.setAxisFontSize(getIntegerValue(styleMap, "axisFontSize", "axis_fontsize"));
+        style.setAxisFontWeight(getStringValue(styleMap, "axisFontWeight", "axis_fontweight"));
+        style.setTickFontSize(getIntegerValue(styleMap, "tickFontSize", "tick_fontsize"));
+        style.setSelectedPalette(getStringValue(styleMap, "selectedPalette", "selected_palette"));
+        style.setBgColor(getStringValue(styleMap, "bgColor", "bg_color"));
+        style.setGridColor(getStringValue(styleMap, "gridColor", "grid_color"));
+        style.setShowGrid(getBooleanValue(styleMap, "showGrid", "show_grid"));
+        style.setLegendPosition(getStringValue(styleMap, "legendPosition", "legend_position"));
+        style.setTextColor(getStringValue(styleMap, "textColor", "text_color"));
+        style.setFontFamily(getStringValue(styleMap, "fontFamily", "font_family"));
+        style.setFontStyle(getStringValue(styleMap, "fontStyle", "font_style"));
+
+        Object colorsObj = styleMap.get("colors");
+        if (colorsObj != null) {
+            try {
+                style.setColors(objectMapper.writeValueAsString(colorsObj));
+            } catch (Exception e) {
+                LOGGER.warning("Failed to serialize colors array: " + e.getMessage());
+            }
+        } else {
+            style.setColors(null);
+        }
+
+        graphStyleOverrideRepository.save(style);
+    }
+
+    private String getStringValue(Map<?, ?> map, String camelKey, String snakeKey) {
+        Object val = map.get(camelKey);
+        if (val == null) {
+            val = map.get(snakeKey);
+        }
+        return val != null ? val.toString() : null;
+    }
+
+    private Integer getIntegerValue(Map<?, ?> map, String camelKey, String snakeKey) {
+        Object val = map.get(camelKey);
+        if (val == null) {
+            val = map.get(snakeKey);
+        }
+        if (val instanceof Number) {
+            return ((Number) val).intValue();
+        } else if (val != null) {
+            try {
+                return Integer.parseInt(val.toString());
+            } catch (NumberFormatException e) {
+                // ignore
+            }
+        }
+        return null;
+    }
+
+    private Boolean getBooleanValue(Map<?, ?> map, String camelKey, String snakeKey) {
+        Object val = map.get(camelKey);
+        if (val == null) {
+            val = map.get(snakeKey);
+        }
+        if (val instanceof Boolean) {
+            return (Boolean) val;
+        } else if (val != null) {
+            return Boolean.parseBoolean(val.toString());
+        }
+        return null;
     }
 }

@@ -27,9 +27,6 @@ public class GraphConfig {
     private String grouping;
 
     @Column(length = 255)
-    private String sample;
-
-    @Column(length = 255)
     private String category;
 
     @Column(length = 255)
@@ -38,17 +35,8 @@ public class GraphConfig {
     @Column(name = "data_layout", length = 50)
     private String dataLayout;
 
-    @Column(name = "row_label", length = 255)
-    private String rowLabel;
-
-    @Column(name = "data_columns", columnDefinition = "TEXT")
-    private String dataColumns; // Store JSON array as string
-
-    @Column(name = "style_overrides", columnDefinition = "TEXT")
-    private String styleOverrides; // Store JSON object as string
-
-    @Column(name = "config_overrides", columnDefinition = "TEXT")
-    private String configOverrides; // Store JSON object as string
+    @OneToOne(mappedBy = "graphConfig", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+    private GraphStyleOverride styleOverride;
 
     public GraphConfig() {
     }
@@ -93,14 +81,6 @@ public class GraphConfig {
         this.grouping = grouping;
     }
 
-    public String getSample() {
-        return sample;
-    }
-
-    public void setSample(String sample) {
-        this.sample = sample;
-    }
-
     public String getCategory() {
         return category;
     }
@@ -125,35 +105,11 @@ public class GraphConfig {
         this.dataLayout = dataLayout;
     }
 
-    public String getRowLabel() {
-        return rowLabel;
+    public GraphStyleOverride getStyleOverride() {
+        return styleOverride;
     }
 
-    public void setRowLabel(String rowLabel) {
-        this.rowLabel = rowLabel;
-    }
-
-    public String getDataColumns() {
-        return dataColumns;
-    }
-
-    public void setDataColumns(String dataColumns) {
-        this.dataColumns = dataColumns;
-    }
-
-    public String getStyleOverrides() {
-        return styleOverrides;
-    }
-
-    public void setStyleOverrides(String styleOverrides) {
-        this.styleOverrides = styleOverrides;
-    }
-
-    public String getConfigOverrides() {
-        return configOverrides;
-    }
-
-    public void setConfigOverrides(String configOverrides) {
-        this.configOverrides = configOverrides;
+    public void setStyleOverride(GraphStyleOverride styleOverride) {
+        this.styleOverride = styleOverride;
     }
 }

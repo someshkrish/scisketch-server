@@ -19,6 +19,7 @@ import java.util.*;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest
@@ -117,5 +118,48 @@ class RenderApplicationTests {
                 .andExpect(jsonPath("$.graph.id").value(graph.getId()))
                 .andExpect(jsonPath("$.config.x_axis").isEmpty())
                 .andExpect(jsonPath("$.sub_dataset.id").isNotEmpty());
+
+        // 4. Test PUT /graphs/{id} to save style overrides
+        String updatePayload = """
+                {
+                  "name": "Updated Graph Name",
+                  "styleOverrides": {
+                    "title": "My Chart Title",
+                    "xLabel": "Custom X Axis",
+                    "yLabel": "Custom Y Axis",
+                    "titleFontSize": 18,
+                    "titleFontWeight": "bold",
+                    "axisFontSize": 14,
+                    "axisFontWeight": "normal",
+                    "tickFontSize": 12,
+                    "selectedPalette": "customPalette",
+                    "bgColor": "#ffffff",
+                    "gridColor": "#aaaaaa",
+                    "showGrid": true,
+                    "colors": ["#111111", "#222222"],
+                    "legendPosition": "right",
+                    "textColor": "#000000",
+                    "fontFamily": "Arial",
+                    "fontStyle": "italic"
+                  }
+                }
+                """;
+
+        mockMvc.perform(put("/graphs/" + graph.getId())
+                .cookie(cookie)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(updatePayload))
+                .andExpect(status().isOk());
+
+        // 5. Test GET /graphs/{id}/edit-context to ensure style overrides are served from the new table
+        mockMvc.perform(get("/graphs/" + graph.getId() + "/edit-context")
+                .cookie(cookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.graph.name").value("Updated Graph Name"))
+                .andExpect(jsonPath("$.config.style_overrides.title").value("My Chart Title"))
+                .andExpect(jsonPath("$.config.style_overrides.xLabel").value("Custom X Axis"))
+                .andExpect(jsonPath("$.config.style_overrides.titleFontSize").value(18))
+                .andExpect(jsonPath("$.config.style_overrides.showGrid").value(true))
+                .andExpect(jsonPath("$.config.style_overrides.colors[0]").value("#111111"));
     }
 }
