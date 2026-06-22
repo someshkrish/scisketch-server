@@ -1,5 +1,6 @@
 package com.scisketch.render.service;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.sync.RequestBody;
@@ -10,18 +11,34 @@ import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
 
+import jakarta.annotation.PostConstruct;
 import java.io.InputStream;
 import java.nio.file.Paths;
+import java.util.logging.Logger;
 
 @Service
 public class S3Service {
+    private static final Logger LOGGER = Logger.getLogger(S3Service.class.getName());
 
     private final S3Client s3Client;
     private final software.amazon.awssdk.services.s3.presigner.S3Presigner s3Presigner;
 
+    @Value("${s3.bucket:protein-assets}")
+    private String defaultBucket;
+
+    @Value("${s3.bucket.download:sketch-download}")
+    private String downloadBucket;
+
     public S3Service(S3Client s3Client, software.amazon.awssdk.services.s3.presigner.S3Presigner s3Presigner) {
         this.s3Client = s3Client;
         this.s3Presigner = s3Presigner;
+    }
+
+    @PostConstruct
+    public void initBuckets() {
+        LOGGER.info("Initializing S3 buckets: " + defaultBucket + ", " + downloadBucket);
+        ensureBucket(defaultBucket);
+        ensureBucket(downloadBucket);
     }
 
     private void ensureBucket(String bucketName) {
