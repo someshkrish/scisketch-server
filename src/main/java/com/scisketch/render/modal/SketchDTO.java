@@ -28,11 +28,10 @@ public record SketchDTO(
                 ? apiBasePath + sceneKey
                 : null;
 
-        // Use dedicated thumbnail key if available, otherwise fall back to scene graph
-        // key
+        // Use dedicated thumbnail key if available, otherwise return null
         String thumbnailUrl = (thumbKey != null && !thumbKey.isBlank())
                 ? apiBasePath + thumbKey
-                : sceneGraphUrl; // graceful fallback until first thumbnail is generated
+                : null;
 
         Instant createdAtInstant = sketch.getCreatedAt() != null
                 ? sketch.getCreatedAt().atZone(ZoneId.systemDefault()).toInstant()

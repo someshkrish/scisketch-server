@@ -35,12 +35,20 @@ public class ThumbnailRenderService {
 
     @Async
     public void renderThumbnailAsync(String userId, String sketchId, Map<String, Object> sceneGraph) {
+        renderThumbnailAsync(userId, sketchId, sceneGraph, null);
+    }
+
+    @Async
+    public void renderThumbnailAsync(String userId, String sketchId, Map<String, Object> sceneGraph, String customKey) {
         try {
             Map<String, Object> payload = new HashMap<>();
             payload.put("sketchId", sketchId);
             payload.put("userId", userId);
             payload.put("sceneGraph", sceneGraph);
             payload.put("callbackUrl", serverUrl + "/internal/callbacks/thumbnail");
+            if (customKey != null && !customKey.isBlank()) {
+                payload.put("customKey", customKey);
+            }
 
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
@@ -49,7 +57,7 @@ public class ThumbnailRenderService {
             HttpEntity<Map<String, Object>> request = new HttpEntity<>(payload, headers);
 
             String url = nodeMicroserviceUrl + "/internal/thumbnails";
-            LOGGER.info("Sending thumbnail request for sketch " + sketchId + " to Node worker");
+            LOGGER.info("Sending thumbnail request for sketch " + sketchId + " with customKey " + customKey + " to Node worker");
 
             ResponseEntity<Map> response = restTemplate.postForEntity(url, request, Map.class);
 

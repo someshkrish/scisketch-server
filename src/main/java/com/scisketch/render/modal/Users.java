@@ -48,6 +48,12 @@ public class Users {
     @Column(name = "last_login_at")
     private LocalDateTime lastLoginAt;
 
+    @Column(name = "title", length = 255)
+    private String title;
+
+    @Column(name = "institution", length = 255)
+    private String institution;
+
     @JsonIgnore
     @OneToOne(mappedBy = "user", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     private Password passwordCredential;
@@ -166,5 +172,21 @@ public class Users {
 
     public void setIdentities(Set<UserIdentity> identities) {
         this.identities = identities;
+    }
+
+    public String getTitle() {
+        return title;
+    }
+
+    public void setTitle(String title) {
+        this.title = title;
+    }
+
+    public String getInstitution() {
+        return institution;
+    }
+
+    public void setInstitution(String institution) {
+        this.institution = institution;
     }
 }

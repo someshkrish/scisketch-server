@@ -2,8 +2,10 @@ package com.scisketch.render.controller.v1;
 
 import com.scisketch.render.modal.ExportJob;
 import com.scisketch.render.modal.Sketch;
+import com.scisketch.render.modal.PublishedSketch;
 import com.scisketch.render.repository.ExportJobRepository;
 import com.scisketch.render.repository.SketchRepository;
+import com.scisketch.render.repository.PublishedSketchRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -21,13 +23,17 @@ public class InternalCallbackController {
 
     private final ExportJobRepository exportJobRepository;
     private final SketchRepository sketchRepository;
+    private final PublishedSketchRepository publishedSketchRepository;
 
     @Value("${export.callback.token}")
     private String callbackToken;
 
-    public InternalCallbackController(ExportJobRepository exportJobRepository, SketchRepository sketchRepository) {
+    public InternalCallbackController(ExportJobRepository exportJobRepository, 
+                                      SketchRepository sketchRepository,
+                                      PublishedSketchRepository publishedSketchRepository) {
         this.exportJobRepository = exportJobRepository;
         this.sketchRepository = sketchRepository;
+        this.publishedSketchRepository = publishedSketchRepository;
     }
 
     @PostMapping("/exports")
@@ -117,7 +123,16 @@ public class InternalCallbackController {
 
         Optional<Sketch> optionalSketch = sketchRepository.findById(sketchId);
         if (optionalSketch.isEmpty()) {
-            LOGGER.warning("Sketch not found for thumbnail callback: " + sketchId);
+            Optional<PublishedSketch> optionalPub = publishedSketchRepository.findById(sketchId);
+            if (optionalPub.isPresent()) {
+                PublishedSketch pub = optionalPub.get();
+                pub.setThumbnailPath(thumbnailKey);
+                pub.setDemoPath(thumbnailKey);
+                publishedSketchRepository.save(pub);
+                LOGGER.info(String.format("PublishedSketch %s thumbnail and demo updated to %s", sketchId, thumbnailKey));
+                return ResponseEntity.ok(Map.of("success", true));
+            }
+            LOGGER.warning("Sketch or PublishedSketch not found for thumbnail callback: " + sketchId);
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Sketch not found"));
         }
 

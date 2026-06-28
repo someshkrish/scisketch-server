@@ -3,12 +3,14 @@ package com.scisketch.render.controller.v1;
 import com.scisketch.render.modal.Sketch;
 import com.scisketch.render.modal.SketchDTO;
 import com.scisketch.render.modal.Users;
+import com.scisketch.render.modal.SketchMeta;
 import com.scisketch.render.repository.SketchRepository;
 import com.scisketch.render.repository.UsersRepository;
 import com.scisketch.render.repository.GraphRepository;
 import com.scisketch.render.modal.Folder;
 import com.scisketch.render.repository.ExportJobRepository;
 import com.scisketch.render.repository.FolderRepository;
+import com.scisketch.render.repository.SketchMetaRepository;
 import com.scisketch.render.service.S3Service;
 import com.scisketch.render.service.ThumbnailRenderService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -47,6 +49,7 @@ public class SketchController {
     private final ExportJobRepository exportJobRepository;
     private final FolderRepository folderRepository;
     private final GraphRepository graphRepository;
+    private final SketchMetaRepository sketchMetaRepository;
     private final S3Service s3Service;
     private final ThumbnailRenderService thumbnailRenderService;
     private final String bucket;
@@ -57,6 +60,7 @@ public class SketchController {
                             ExportJobRepository exportJobRepository,
                             FolderRepository folderRepository,
                             GraphRepository graphRepository,
+                            SketchMetaRepository sketchMetaRepository,
                             S3Service s3Service,
                             ThumbnailRenderService thumbnailRenderService,
                             @Value("${s3.bucket:protein-assets}") String bucket) {
@@ -65,6 +69,7 @@ public class SketchController {
         this.exportJobRepository = exportJobRepository;
         this.folderRepository = folderRepository;
         this.graphRepository = graphRepository;
+        this.sketchMetaRepository = sketchMetaRepository;
         this.s3Service = s3Service;
         this.thumbnailRenderService = thumbnailRenderService;
         this.bucket = bucket;
@@ -219,6 +224,34 @@ public class SketchController {
             s3Service.uploadBytes(bucket, sketch.getS3Key(), data, "application/json");
 
             sketchRepository.save(sketch);
+
+            // Extract slides metadata and update sketchmeta table
+            if (sketch.getType() == 1) {
+                try {
+                    Map<String, Object> sceneGraph = objectMapper.readValue(sceneGraphJson, Map.class);
+                    if (sceneGraph.containsKey("layers") && sceneGraph.get("layers") instanceof List) {
+                        List<?> list = (List<?>) sceneGraph.get("layers");
+                        sketchMetaRepository.deleteBySketchId(id);
+                        for (int i = 0; i < list.size(); i++) {
+                            Object obj = list.get(i);
+                            if (obj instanceof Map) {
+                                Map<?, ?> map = (Map<?, ?>) obj;
+                                String slideId = map.get("id") != null ? String.valueOf(map.get("id")) : "slide-" + i;
+                                String slideName = map.get("title") != null && !String.valueOf(map.get("title")).isBlank()
+                                        ? String.valueOf(map.get("title")) : "Slide " + (i + 1);
+                                
+                                SketchMeta sm = new SketchMeta();
+                                sm.setSketch(sketch);
+                                sm.setSlideId(slideId);
+                                sm.setSlideName(slideName);
+                                sketchMetaRepository.save(sm);
+                            }
+                        }
+                    }
+                } catch (Exception e) {
+                    LOGGER.warning("Could not extract slide metadata: " + e.getMessage());
+                }
+            }
 
             // Asynchronously trigger thumbnail render in background
             try {
@@ -375,6 +408,42 @@ public class SketchController {
             throw e;
         } catch (Exception e) {
             LOGGER.severe("Failed to move sketch " + id + ": " + e.getMessage());
+            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    @GetMapping("/{id}/meta")
+    public ResponseEntity<?> getSketchMeta(
+            @AuthenticationPrincipal String userId,
+            @PathVariable String id) {
+        try {
+            Users user = resolveUser(userId);
+            Sketch sketch = resolveSketch(id, user);
+
+            List<SketchMeta> metas = sketchMetaRepository.findBySketchId(id);
+
+            // Mock default if empty and it's an illustration
+            if (metas.isEmpty() && sketch.getType() == 1) {
+                Map<String, Object> mockSlide = Map.of("slideId", "slide-default", "slideName", "Slide 1");
+                return ResponseEntity.ok(Map.of(
+                    "slidesCount", 1,
+                    "slides", List.of(mockSlide)
+                ));
+            }
+
+            List<Map<String, String>> slides = metas.stream().map(sm -> Map.of(
+                    "slideId", sm.getSlideId(),
+                    "slideName", sm.getSlideName()
+            )).toList();
+
+            return ResponseEntity.ok(Map.of(
+                    "slidesCount", slides.size(),
+                    "slides", slides
+            ));
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            LOGGER.severe("Failed to get sketch metadata for " + id + ": " + e.getMessage());
             return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
         }
     }
