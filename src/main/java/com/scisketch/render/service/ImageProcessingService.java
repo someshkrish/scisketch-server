@@ -4,6 +4,9 @@ import com.scisketch.render.modal.ProcessingStatus;
 import com.scisketch.render.modal.ProteinRecent;
 import com.scisketch.render.repository.ProteinRecentRepository;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
@@ -19,6 +22,9 @@ public class ImageProcessingService {
 
     @Value("${scisketch.utils.url:http://localhost:5001}")
     private String utilsUrl;
+
+    @Value("${scisketch.utils.token:secret_token}")
+    private String utilsToken;
 
     public ImageProcessingService(RestTemplate restTemplate, ProteinRecentRepository repository) {
         this.restTemplate = restTemplate;
@@ -41,8 +47,13 @@ public class ImageProcessingService {
             request.put("key", imageKey);
             request.put("pdbId", pdbId);
 
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            headers.set("x-internal-token", utilsToken);
+
             @SuppressWarnings("unchecked")
-            Map<String, Object> response = restTemplate.postForObject(url, request, Map.class);
+            Map<String, Object> response = restTemplate.postForObject(
+                    url, new HttpEntity<>(request, headers), Map.class);
 
             if (response != null && "success".equals(response.get("status"))) {
                 return updateProteinRecent(proteinId, response);

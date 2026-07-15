@@ -40,10 +40,10 @@ services:
     image: eclipse-temurin:21-jdk-alpine
     working_dir: /app
     environment:
-      - SPRING_PROFILES_ACTIVE=dev
-      - SPRING_DATASOURCE_URL=jdbc:postgresql://db:5432/postgres
-      - SPRING_DATASOURCE_USERNAME=postgres
-      - SPRING_DATASOURCE_PASSWORD=postgres
+      - SPRING_PROFILES_ACTIVE=prod
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://aws-0-ap-southeast-2.pooler.supabase.com:5432/postgres
+      - SPRING_DATASOURCE_USERNAME=postgres.yvbjtcmqhwwuizuymxhb
+      - SPRING_DATASOURCE_PASSWORD=M@verick@098$upside
       - S3_ENDPOINT=http://minio:9000
       - SCISKETCH_UTILS_URL=http://scisketch-utils:5001
     ports:

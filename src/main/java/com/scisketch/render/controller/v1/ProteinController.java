@@ -67,6 +67,12 @@ public class ProteinController {
                         .orElseThrow(() -> new ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND,
                                 "Existing protein not found"));
 
+                // Ownership check: never let a user overwrite another user's protein record/files.
+                if (recent.getUser() == null || !recent.getUser().getId().equals(userId)) {
+                    throw new ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND,
+                            "Existing protein not found");
+                }
+
                 // Cleanup old files before overwriting
                 String bucket = "protein-assets";
                 s3Service.deleteFile(bucket, recent.getOriginalImageKey());
@@ -89,19 +95,23 @@ public class ProteinController {
             }
 
             String bucket = "protein-assets";
-            String key = "original/" + System.currentTimeMillis() + "_" + file.getOriginalFilename();
-            String tempFilePath = "/tmp/" + file.getOriginalFilename();
+            String safeImageName = sanitizeFilename(file.getOriginalFilename());
+            String key = "original/" + System.currentTimeMillis() + "_" + safeImageName;
+            File tempImage = File.createTempFile("protein_", "_" + safeImageName);
 
             // Save temporarily and upload original image
-            file.transferTo(new File(tempFilePath));
-            s3Service.uploadFile(bucket, key, tempFilePath);
+            file.transferTo(tempImage);
+            s3Service.uploadFile(bucket, key, tempImage.getAbsolutePath());
+            java.nio.file.Files.deleteIfExists(tempImage.toPath());
 
             // Handle PDB File upload if provided
             if (pdbFile != null && !pdbFile.isEmpty()) {
-                String pdbKey = "pdb/" + System.currentTimeMillis() + "_" + pdbFile.getOriginalFilename();
-                String tempPdbPath = "/tmp/" + pdbFile.getOriginalFilename();
-                pdbFile.transferTo(new File(tempPdbPath));
-                s3Service.uploadFile(bucket, pdbKey, tempPdbPath);
+                String safePdbName = sanitizeFilename(pdbFile.getOriginalFilename());
+                String pdbKey = "pdb/" + System.currentTimeMillis() + "_" + safePdbName;
+                File tempPdb = File.createTempFile("pdb_", "_" + safePdbName);
+                pdbFile.transferTo(tempPdb);
+                s3Service.uploadFile(bucket, pdbKey, tempPdb.getAbsolutePath());
+                java.nio.file.Files.deleteIfExists(tempPdb.toPath());
                 recent.setPdbFileKey(pdbKey);
             }
 
@@ -158,10 +168,25 @@ public class ProteinController {
     }
 
     @GetMapping("/recent/{id}")
-    public ResponseEntity<?> getRecentStatus(@PathVariable String id) {
+    public ResponseEntity<?> getRecentStatus(@PathVariable String id,
+            @AuthenticationPrincipal String userId) {
         return proteinRecentRepository.findById(id)
-                .map(ResponseEntity::ok)
+                .filter(p -> p.getUser() != null && p.getUser().getId().equals(userId))
+                .<ResponseEntity<?>>map(ResponseEntity::ok)
                 .orElse(ResponseEntity.notFound().build());
+    }
+
+    /** Strips directory components and unsafe characters from a client-supplied filename. */
+    private static String sanitizeFilename(String original) {
+        if (original == null || original.isBlank()) {
+            return "upload.bin";
+        }
+        String base = java.nio.file.Paths.get(original).getFileName().toString();
+        String cleaned = base.replaceAll("[^A-Za-z0-9._-]", "_");
+        if (cleaned.isBlank() || cleaned.equals(".") || cleaned.equals("..")) {
+            return "upload.bin";
+        }
+        return cleaned;
     }
 
     @GetMapping("/list")

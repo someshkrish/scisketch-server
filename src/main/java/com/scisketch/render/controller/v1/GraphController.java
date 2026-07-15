@@ -34,6 +34,7 @@ public class GraphController {
     private final GraphStyleOverrideRepository graphStyleOverrideRepository;
     private final SubDatasetRepository subDatasetRepository;
     private final UsersRepository usersRepository;
+    private final SketchRepository sketchRepository;
     private final S3Service s3Service;
     private final String bucket;
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -43,6 +44,7 @@ public class GraphController {
                            GraphStyleOverrideRepository graphStyleOverrideRepository,
                            SubDatasetRepository subDatasetRepository,
                            UsersRepository usersRepository,
+                           SketchRepository sketchRepository,
                            S3Service s3Service,
                            @Value("${s3.bucket:protein-assets}") String bucket) {
         this.graphRepository = graphRepository;
@@ -50,6 +52,7 @@ public class GraphController {
         this.graphStyleOverrideRepository = graphStyleOverrideRepository;
         this.subDatasetRepository = subDatasetRepository;
         this.usersRepository = usersRepository;
+        this.sketchRepository = sketchRepository;
         this.s3Service = s3Service;
         this.bucket = bucket;
     }
@@ -66,6 +69,7 @@ public class GraphController {
             @RequestParam(defaultValue = "desc") String sortDir) {
         try {
             resolveUser(userId);
+            assertProjectOwned(projectId, userId);
 
             String sortField = "createdAt";
             if ("updatedAt".equalsIgnoreCase(sortBy) || "name".equalsIgnoreCase(sortBy)) {
@@ -113,6 +117,7 @@ public class GraphController {
 
             Graph graph = graphRepository.findById(id)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Graph not found"));
+            assertGraphOwned(graph, userId);
 
             // Check config
             GraphConfig config = graph.getConfig();
@@ -204,6 +209,23 @@ public class GraphController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
     }
 
+    /** A graph is owned via its dataset's owner; deny (as 404) any cross-tenant reference. */
+    private void assertGraphOwned(Graph graph, String userId) {
+        Dataset dataset = graph.getDataset();
+        if (dataset == null || dataset.getOwner() == null
+                || !dataset.getOwner().getId().equals(userId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Graph not found");
+        }
+    }
+
+    /** Graphs are listed by project (a Sketch id); ensure the caller owns that project. */
+    private void assertProjectOwned(String projectId, String userId) {
+        sketchRepository.findById(projectId)
+                .filter(s -> s.getOwner().getId().equals(userId))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Project not found or access denied"));
+    }
+
     private Map<String, Object> mapGraphToResponseMap(Graph g) {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("id", g.getId());
@@ -283,6 +305,7 @@ public class GraphController {
             resolveUser(userId);
             Graph graph = graphRepository.findById(id)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Graph not found"));
+            assertGraphOwned(graph, userId);
 
             if (body.containsKey("name")) {
                 graph.setName((String) body.get("name"));
@@ -377,6 +400,7 @@ public class GraphController {
             resolveUser(userId);
             Graph graph = graphRepository.findById(id)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Graph not found"));
+            assertGraphOwned(graph, userId);
             graphRepository.delete(graph);
             return ResponseEntity.noContent().build();
         } catch (ResponseStatusException e) {

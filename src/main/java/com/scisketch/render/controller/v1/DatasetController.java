@@ -2,6 +2,7 @@ package com.scisketch.render.controller.v1;
 
 import com.scisketch.render.modal.*;
 import com.scisketch.render.repository.*;
+import com.scisketch.render.security.S3KeyAccessPolicy;
 import com.scisketch.render.service.S3Service;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -45,6 +46,7 @@ public class DatasetController {
     private final GraphFilterRepository graphFilterRepository;
     private final SheetColumnTypeRepository sheetColumnTypeRepository;
     private final S3Service s3Service;
+    private final S3KeyAccessPolicy s3KeyAccessPolicy;
     private final String bucket;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -59,6 +61,7 @@ public class DatasetController {
                              GraphFilterRepository graphFilterRepository,
                              SheetColumnTypeRepository sheetColumnTypeRepository,
                              S3Service s3Service,
+                             S3KeyAccessPolicy s3KeyAccessPolicy,
                              @Value("${s3.bucket:protein-assets}") String bucket) {
         this.datasetRepository = datasetRepository;
         this.analysisRepository = analysisRepository;
@@ -71,6 +74,7 @@ public class DatasetController {
         this.graphFilterRepository = graphFilterRepository;
         this.sheetColumnTypeRepository = sheetColumnTypeRepository;
         this.s3Service = s3Service;
+        this.s3KeyAccessPolicy = s3KeyAccessPolicy;
         this.bucket = bucket;
     }
 
@@ -773,9 +777,8 @@ public class DatasetController {
         try {
             resolveUser(userId);
 
-            if (key == null || key.isBlank()) {
-                return ResponseEntity.badRequest().body(Map.of("error", "Key parameter is required"));
-            }
+            // Reject traversal and cross-tenant access to user-scoped objects.
+            s3KeyAccessPolicy.assertReadable(userId, key);
 
             InputStream stream = s3Service.downloadFile(bucket, key);
             String mimeType = "image/png";

@@ -147,6 +147,7 @@ class RenderApplicationTests {
 
         mockMvc.perform(put("/graphs/" + graph.getId())
                 .cookie(cookie)
+                .header("X-Requested-With", "XMLHttpRequest")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(updatePayload))
                 .andExpect(status().isOk());

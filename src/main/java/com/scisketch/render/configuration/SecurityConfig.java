@@ -25,6 +25,8 @@ import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.proc.SecurityContext;
+import com.scisketch.render.filter.CsrfHeaderFilter;
+import com.scisketch.render.filter.InternalAuthFilter;
 import com.scisketch.render.filter.SecurityFilter;
 
 @Configuration
@@ -42,8 +44,13 @@ public class SecurityConfig {
     private String keyPassword;
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http, SecurityFilter securityFilter) throws Exception {
+    public SecurityFilterChain securityFilterChain(HttpSecurity http,
+            SecurityFilter securityFilter,
+            InternalAuthFilter internalAuthFilter,
+            CsrfHeaderFilter csrfHeaderFilter) throws Exception {
         http
+                // Spring's token-based CSRF is disabled in favour of the custom-header requirement
+                // enforced by CsrfHeaderFilter, which suits our stateless cookie-JWT SPA.
                 .csrf(csrf -> csrf.disable())
                 .formLogin(form -> form.disable())
                 .httpBasic(basic -> basic.disable())
@@ -55,14 +62,19 @@ public class SecurityConfig {
                                 "/auth/v1/logout",
                                 "/auth/v1/providers",
                                 "/auth/v1/oauth/**",
-                                "/internal/**",
                                 "/sketch/v1/exports/download/**",
                                 "/health",
                                 "/actuator/**",
                                 "/error")
                         .permitAll()
+                        // Internal service routes are authenticated by InternalAuthFilter's
+                        // shared-secret header rather than a user JWT.
+                        .requestMatchers("/internal/**").hasRole("INTERNAL")
                         .anyRequest().authenticated())
-                .addFilterBefore(securityFilter, UsernamePasswordAuthenticationFilter.class);
+                // Order: validate the internal shared secret first, then user JWT, then CSRF header.
+                .addFilterBefore(securityFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(internalAuthFilter, SecurityFilter.class)
+                .addFilterAfter(csrfHeaderFilter, SecurityFilter.class);
 
         return http.build();
     }
