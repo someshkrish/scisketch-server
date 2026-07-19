@@ -22,6 +22,9 @@ public class S3Config {
         @Value("${s3.secret.key:minioadmin}")
         private String s3SecretKey;
 
+        @Value("${s3.region:auto}")
+        private String s3Region;
+
         @Bean
         public S3Client s3Client() {
                 return S3Client.builder()
@@ -29,7 +32,7 @@ public class S3Config {
                                 .credentialsProvider(
                                                 StaticCredentialsProvider.create(
                                                                 AwsBasicCredentials.create(s3AccessKey, s3SecretKey)))
-                                .region(Region.US_EAST_1)
+                                .region(Region.of(s3Region))
                                 .serviceConfiguration(S3Configuration.builder()
                                                 .pathStyleAccessEnabled(true)
                                                 .build())
@@ -46,7 +49,7 @@ public class S3Config {
                                 .credentialsProvider(
                                                 StaticCredentialsProvider.create(
                                                                 AwsBasicCredentials.create(s3AccessKey, s3SecretKey)))
-                                .region(Region.US_EAST_1)
+                                .region(Region.of(s3Region))
                                 .serviceConfiguration(S3Configuration.builder()
                                                 .pathStyleAccessEnabled(true)
                                                 .build())
