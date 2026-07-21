@@ -18,14 +18,20 @@ public class PublishedSketch {
     @Column(nullable = false, length = 255)
     private String name;
 
-    @Column(name = "sketch_path", nullable = false, length = 1000)
-    private String sketchPath;
+    // Nullable despite representing a required asset: publishSketch() creates this
+    // row before the S3 duplicate of the scenegraph exists, then attaches the file
+    // a few steps later in the same request — see PublishController.publishSketch.
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "sketch_file_id")
+    private FileAsset sketchFile;
 
-    @Column(name = "thumbnail_path", nullable = false, length = 1000)
-    private String thumbnailPath;
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "thumbnail_file_id")
+    private FileAsset thumbnailFile;
 
-    @Column(name = "demo_path", nullable = true, length = 1000)
-    private String demoPath;
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "demo_file_id")
+    private FileAsset demoFile;
 
     @Column(nullable = false)
     private Integer type = 1;
@@ -87,28 +93,28 @@ public class PublishedSketch {
         this.name = name;
     }
 
-    public String getSketchPath() {
-        return sketchPath;
+    public FileAsset getSketchFile() {
+        return sketchFile;
     }
 
-    public void setSketchPath(String sketchPath) {
-        this.sketchPath = sketchPath;
+    public void setSketchFile(FileAsset sketchFile) {
+        this.sketchFile = sketchFile;
     }
 
-    public String getThumbnailPath() {
-        return thumbnailPath;
+    public FileAsset getThumbnailFile() {
+        return thumbnailFile;
     }
 
-    public void setThumbnailPath(String thumbnailPath) {
-        this.thumbnailPath = thumbnailPath;
+    public void setThumbnailFile(FileAsset thumbnailFile) {
+        this.thumbnailFile = thumbnailFile;
     }
 
-    public String getDemoPath() {
-        return demoPath;
+    public FileAsset getDemoFile() {
+        return demoFile;
     }
 
-    public void setDemoPath(String demoPath) {
-        this.demoPath = demoPath;
+    public void setDemoFile(FileAsset demoFile) {
+        this.demoFile = demoFile;
     }
 
     public Integer getType() {

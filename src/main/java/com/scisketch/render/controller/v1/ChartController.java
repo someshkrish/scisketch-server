@@ -4,7 +4,7 @@ import com.scisketch.render.modal.Sketch;
 import com.scisketch.render.modal.Users;
 import com.scisketch.render.repository.SketchRepository;
 import com.scisketch.render.repository.UsersRepository;
-import com.scisketch.render.service.S3Service;
+import com.scisketch.render.service.FileService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -26,7 +26,7 @@ public class ChartController {
     private final String internalToken;
     private final SketchRepository sketchRepository;
     private final UsersRepository usersRepository;
-    private final S3Service s3Service;
+    private final FileService fileService;
     private final String bucket;
 
     public ChartController(RestTemplate restTemplate,
@@ -34,14 +34,14 @@ public class ChartController {
                            @Value("${scisketch.utils.token:secret_token}") String internalToken,
                            SketchRepository sketchRepository,
                            UsersRepository usersRepository,
-                           S3Service s3Service,
+                           FileService fileService,
                            @Value("${s3.bucket:protein-assets}") String bucket) {
         this.restTemplate = restTemplate;
         this.utilsUrl = utilsUrl;
         this.internalToken = internalToken;
         this.sketchRepository = sketchRepository;
         this.usersRepository = usersRepository;
-        this.s3Service = s3Service;
+        this.fileService = fileService;
         this.bucket = bucket;
     }
 
@@ -80,9 +80,7 @@ public class ChartController {
                         Sketch sketch = resolveSketch(projectId, user);
 
                         String thumbKey = "sketches/" + userId + "/" + projectId + "/thumbnail.png";
-                        s3Service.copyObject(bucket, s3Key, bucket, thumbKey);
-
-                        sketch.setThumbnailKey(thumbKey);
+                        sketch.setThumbnailFile(fileService.copyRaw(bucket, s3Key, bucket, thumbKey, user));
                         sketchRepository.save(sketch);
                     }
                 }

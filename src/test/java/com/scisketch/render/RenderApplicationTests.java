@@ -47,6 +47,9 @@ class RenderApplicationTests {
     @Autowired
     private GraphConfigRepository graphConfigRepository;
 
+    @Autowired
+    private FileAssetRepository fileAssetRepository;
+
     @Test
     void testEndpoints() throws Exception {
         // Create test user
@@ -88,11 +91,19 @@ class RenderApplicationTests {
         sketch.setType(4); // Graph
         sketch = sketchRepository.save(sketch);
 
+        FileAsset datasetFile = new FileAsset();
+        datasetFile.setBucket("protein-assets");
+        datasetFile.setPath("datasets/test.json");
+        datasetFile.setSizeMb(0.01);
+        datasetFile.setContentType("application/json");
+        datasetFile.setUser(user);
+        datasetFile = fileAssetRepository.save(datasetFile);
+
         Dataset dataset = new Dataset();
         dataset.setOwner(user);
         dataset.setName("Test Sheet");
         dataset.setProjectId(sketch.getId());
-        dataset.setFilePath("datasets/test.json");
+        dataset.setFile(datasetFile);
         dataset = datasetRepository.save(dataset);
 
         // 2. Test GET /graphs

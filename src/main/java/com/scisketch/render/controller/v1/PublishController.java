@@ -6,7 +6,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.scisketch.render.modal.*;
 import com.scisketch.render.repository.*;
-import com.scisketch.render.service.S3Service;
+import com.scisketch.render.service.FileService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -38,7 +38,7 @@ public class PublishController {
     private final PublishedSketchMetaRepository publishedSketchMetaRepository;
     private final PublishedSketchMetricsRepository publishedSketchMetricsRepository;
     private final UserToPublishedSketchesMappingRepository userToPublishedSketchesMappingRepository;
-    private final S3Service s3Service;
+    private final FileService fileService;
     private final ThumbnailRenderService thumbnailRenderService;
     private final String bucket;
 
@@ -49,7 +49,7 @@ public class PublishController {
             PublishedSketchMetaRepository publishedSketchMetaRepository,
             PublishedSketchMetricsRepository publishedSketchMetricsRepository,
             UserToPublishedSketchesMappingRepository userToPublishedSketchesMappingRepository,
-            S3Service s3Service,
+            FileService fileService,
             ThumbnailRenderService thumbnailRenderService,
             @Value("${s3.bucket:protein-assets}") String bucket) {
         this.sketchRepository = sketchRepository;
@@ -58,7 +58,7 @@ public class PublishController {
         this.publishedSketchMetaRepository = publishedSketchMetaRepository;
         this.publishedSketchMetricsRepository = publishedSketchMetricsRepository;
         this.userToPublishedSketchesMappingRepository = userToPublishedSketchesMappingRepository;
-        this.s3Service = s3Service;
+        this.fileService = fileService;
         this.thumbnailRenderService = thumbnailRenderService;
         this.bucket = bucket;
     }
@@ -168,14 +168,14 @@ public class PublishController {
                 card.put("description", meta != null ? meta.getDescription() : "");
 
                 // Set thumbnail S3 download URL
-                if (ps.getThumbnailPath() != null && !ps.getThumbnailPath().isEmpty()) {
-                    card.put("thumbnail", "/api/s3/download/" + ps.getThumbnailPath());
+                if (ps.getThumbnailFile() != null) {
+                    card.put("thumbnail", "/api/s3/download/" + ps.getThumbnailFile().getId());
                 } else {
                     card.put("thumbnail", null);
                 }
 
-                if (ps.getDemoPath() != null && !ps.getDemoPath().isEmpty()) {
-                    card.put("demoUrl", "/api/s3/download/" + ps.getDemoPath());
+                if (ps.getDemoFile() != null) {
+                    card.put("demoUrl", "/api/s3/download/" + ps.getDemoFile().getId());
                 } else {
                     card.put("demoUrl", card.get("thumbnail"));
                 }
@@ -310,9 +310,7 @@ public class PublishController {
                 } else {
                     publishedSketch.setCategory(request.getCategory());
                 }
-                // Temp paths, will be set below
-                publishedSketch.setSketchPath("");
-                publishedSketch.setThumbnailPath("");
+                // File relations attached below once the S3 duplicates are created
                 publishedSketch = publishedSketchRepository.save(publishedSketch);
 
                 // Create meta
@@ -342,17 +340,19 @@ public class PublishController {
             String pubDemoKey = "published/sketches/" + user.getId() + "/" + publishedId + "/demo.png";
 
             // 1. Process Scenegraph File
+            FileAsset scenegraphFile;
             if (sketch.getType() == 1) { // 1 = Illustration, extract single slide by ID or index
                 String targetSlideId = request.getSlideId();
                 int activeSlideIdx = request.getActiveSlideIndex() != null ? request.getActiveSlideIndex() : 0;
-                
-                try (InputStream is = s3Service.downloadFile(bucket, sketch.getS3Key())) {
+                FileAsset extractedFile;
+
+                try (InputStream is = fileService.download(sketch.getFile().getId())) {
                     JsonNode root = objectMapper.readTree(is);
                     JsonNode layersNode = root.get("layers");
 
                     if (layersNode != null && layersNode.isArray() && layersNode.size() > 0) {
                         JsonNode activeSlide = null;
-                        
+
                         // Find by slide ID if provided
                         if (targetSlideId != null && !targetSlideId.isBlank()) {
                             for (JsonNode slideNode : layersNode) {
@@ -362,7 +362,7 @@ public class PublishController {
                                 }
                             }
                         }
-                        
+
                         // Fallback to index if not found by ID
                         if (activeSlide == null) {
                             int indexToUse = Math.min(Math.max(0, activeSlideIdx), layersNode.size() - 1);
@@ -383,39 +383,40 @@ public class PublishController {
                         if (root.has("version")) newRoot.set("version", root.get("version"));
 
                         byte[] newBytes = objectMapper.writeValueAsString(newRoot).getBytes(StandardCharsets.UTF_8);
-                        s3Service.uploadBytes(bucket, pubScenegraphKey, newBytes, "application/json");
+                        extractedFile = fileService.upload(bucket, pubScenegraphKey, newBytes, "application/json", user);
                     } else {
                         // Fallback: Copy full file if slide structure is not array
-                        s3Service.copyObject(bucket, sketch.getS3Key(), bucket, pubScenegraphKey);
+                        extractedFile = fileService.copy(sketch.getFile(), pubScenegraphKey, user);
                     }
                 } catch (Exception e) {
                     LOGGER.warning("Could not extract active slide, copying full scenegraph: " + e.getMessage());
-                    s3Service.copyObject(bucket, sketch.getS3Key(), bucket, pubScenegraphKey);
+                    extractedFile = fileService.copy(sketch.getFile(), pubScenegraphKey, user);
                 }
+                scenegraphFile = extractedFile;
             } else {
                 // 3 = Poster (or any other type), copy full scenegraph file
-                s3Service.copyObject(bucket, sketch.getS3Key(), bucket, pubScenegraphKey);
+                scenegraphFile = fileService.copy(sketch.getFile(), pubScenegraphKey, user);
             }
 
             // 2. Process Thumbnail and Demo Images
-            if (sketch.getThumbnailKey() != null && !sketch.getThumbnailKey().isBlank()) {
-                s3Service.copyObject(bucket, sketch.getThumbnailKey(), bucket, pubThumbnailKey);
-                s3Service.copyObject(bucket, sketch.getThumbnailKey(), bucket, pubDemoKey);
-            } else {
-                pubThumbnailKey = "";
-                pubDemoKey = "";
+            FileAsset thumbnailFile = null;
+            FileAsset demoFile = null;
+            if (sketch.getThumbnailFile() != null) {
+                // Published thumbnails must be viewable by any browsing user, not just the publisher.
+                thumbnailFile = fileService.copy(sketch.getThumbnailFile(), pubThumbnailKey, user, true);
+                demoFile = fileService.copy(sketch.getThumbnailFile(), pubDemoKey, user, true);
             }
 
-            // Save actual S3 paths on model
-            publishedSketch.setSketchPath(pubScenegraphKey);
-            publishedSketch.setThumbnailPath(pubThumbnailKey);
-            publishedSketch.setDemoPath(pubDemoKey);
+            // Save actual file relations on model
+            publishedSketch.setSketchFile(scenegraphFile);
+            publishedSketch.setThumbnailFile(thumbnailFile);
+            publishedSketch.setDemoFile(demoFile);
             publishedSketch = publishedSketchRepository.save(publishedSketch);
 
             // 3. Trigger asynchronous rendering to replace/generate the slide specific thumbnail and demo
             try {
-                String targetScenegraphKey = (sketch.getType() == 1) ? pubScenegraphKey : sketch.getS3Key();
-                try (InputStream is = s3Service.downloadFile(bucket, targetScenegraphKey)) {
+                FileAsset targetScenegraphFile = (sketch.getType() == 1) ? scenegraphFile : sketch.getFile();
+                try (InputStream is = fileService.download(targetScenegraphFile.getId())) {
                     JsonNode root = objectMapper.readTree(is);
                     Map<String, Object> sceneGraphMap = objectMapper.convertValue(root, Map.class);
                     thumbnailRenderService.renderThumbnailAsync(user.getId(), publishedId, sceneGraphMap, pubThumbnailKey);
@@ -427,8 +428,8 @@ public class PublishController {
             Map<String, Object> body = new HashMap<>();
             body.put("publishedSketchId", publishedSketch.getId());
             body.put("name", publishedSketch.getName());
-            body.put("sketchPath", publishedSketch.getSketchPath());
-            body.put("thumbnailPath", publishedSketch.getThumbnailPath());
+            body.put("sketchPath", scenegraphFile.getId());
+            body.put("thumbnailPath", thumbnailFile != null ? thumbnailFile.getId() : null);
 
             return ResponseEntity.status(isRepublish ? HttpStatus.OK : HttpStatus.CREATED).body(body);
         } catch (ResponseStatusException e) {
@@ -484,14 +485,14 @@ public class PublishController {
                 map.put("references", "");
             }
 
-            if (ps.getThumbnailPath() != null && !ps.getThumbnailPath().isEmpty()) {
-                map.put("thumbnail", "/api/s3/download/" + ps.getThumbnailPath());
+            if (ps.getThumbnailFile() != null) {
+                map.put("thumbnail", "/api/s3/download/" + ps.getThumbnailFile().getId());
             } else {
                 map.put("thumbnail", null);
             }
 
-            if (ps.getDemoPath() != null && !ps.getDemoPath().isEmpty()) {
-                map.put("demoUrl", "/api/s3/download/" + ps.getDemoPath());
+            if (ps.getDemoFile() != null) {
+                map.put("demoUrl", "/api/s3/download/" + ps.getDemoFile().getId());
             } else {
                 map.put("demoUrl", map.get("thumbnail"));
             }
@@ -546,15 +547,13 @@ public class PublishController {
             String newThumbKey = "sketches/" + userId + "/" + newSketch.getId() + "/thumbnail.png";
 
             // 3. Duplicate scenegraph in S3
-            if (ps.getSketchPath() != null && !ps.getSketchPath().isEmpty()) {
-                s3Service.copyObject(bucket, ps.getSketchPath(), bucket, newS3Key);
-                newSketch.setS3Key(newS3Key);
+            if (ps.getSketchFile() != null) {
+                newSketch.setFile(fileService.copy(ps.getSketchFile(), newS3Key, user));
             }
 
             // 4. Duplicate thumbnail in S3
-            if (ps.getThumbnailPath() != null && !ps.getThumbnailPath().isEmpty()) {
-                s3Service.copyObject(bucket, ps.getThumbnailPath(), bucket, newThumbKey);
-                newSketch.setThumbnailKey(newThumbKey);
+            if (ps.getThumbnailFile() != null) {
+                newSketch.setThumbnailFile(fileService.copy(ps.getThumbnailFile(), newThumbKey, user));
             }
 
             newSketch = sketchRepository.save(newSketch);
@@ -618,7 +617,10 @@ public class PublishController {
     }
 
     private String detectPosterCategory(Sketch sketch, String fallbackCategory) {
-        try (InputStream is = s3Service.downloadFile(bucket, sketch.getS3Key())) {
+        if (sketch.getFile() == null) {
+            return fallbackCategory != null ? fallbackCategory : "Landscape";
+        }
+        try (InputStream is = fileService.download(sketch.getFile().getId())) {
             JsonNode root = objectMapper.readTree(is);
             JsonNode widthNode = root.get("width");
             JsonNode heightNode = root.get("height");

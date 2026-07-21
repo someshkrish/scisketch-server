@@ -25,12 +25,9 @@ public class ExportService {
     private static final Logger LOGGER = Logger.getLogger(ExportService.class.getName());
 
     private final ExportJobRepository exportJobRepository;
-    private final S3Service s3Service;
+    private final FileService fileService;
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
-
-    @Value("${s3.bucket:protein-assets}")
-    private String bucket;
 
     @Value("${export.microservice.url:http://scisketch-node-microservice:4000}")
     private String nodeMicroserviceUrl;
@@ -51,10 +48,10 @@ public class ExportService {
     private String downloadBucket;
 
     public ExportService(ExportJobRepository exportJobRepository,
-                         S3Service s3Service,
+                         FileService fileService,
                          RestTemplate restTemplate) {
         this.exportJobRepository = exportJobRepository;
-        this.s3Service = s3Service;
+        this.fileService = fileService;
         this.restTemplate = restTemplate;
         this.objectMapper = new ObjectMapper();
     }
@@ -73,8 +70,8 @@ public class ExportService {
             if (isSlideExport) {
                 // 1. Fetch Scene Graph from S3
                 String sceneGraphJson = "{}";
-                if (sketch.getS3Key() != null && !sketch.getS3Key().isBlank()) {
-                    try (InputStream is = s3Service.downloadFile(bucket, sketch.getS3Key())) {
+                if (sketch.getFile() != null) {
+                    try (InputStream is = fileService.download(sketch.getFile().getId())) {
                         sceneGraphJson = new String(is.readAllBytes(), StandardCharsets.UTF_8);
                     }
                 }

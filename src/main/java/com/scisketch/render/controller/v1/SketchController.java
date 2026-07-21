@@ -1,5 +1,6 @@
 package com.scisketch.render.controller.v1;
 
+import com.scisketch.render.modal.FileAsset;
 import com.scisketch.render.modal.Sketch;
 import com.scisketch.render.modal.SketchDTO;
 import com.scisketch.render.modal.Users;
@@ -11,7 +12,7 @@ import com.scisketch.render.modal.Folder;
 import com.scisketch.render.repository.ExportJobRepository;
 import com.scisketch.render.repository.FolderRepository;
 import com.scisketch.render.repository.SketchMetaRepository;
-import com.scisketch.render.service.S3Service;
+import com.scisketch.render.service.FileService;
 import com.scisketch.render.service.ThumbnailRenderService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
@@ -50,7 +51,7 @@ public class SketchController {
     private final FolderRepository folderRepository;
     private final GraphRepository graphRepository;
     private final SketchMetaRepository sketchMetaRepository;
-    private final S3Service s3Service;
+    private final FileService fileService;
     private final ThumbnailRenderService thumbnailRenderService;
     private final String bucket;
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -61,7 +62,7 @@ public class SketchController {
                             FolderRepository folderRepository,
                             GraphRepository graphRepository,
                             SketchMetaRepository sketchMetaRepository,
-                            S3Service s3Service,
+                            FileService fileService,
                             ThumbnailRenderService thumbnailRenderService,
                             @Value("${s3.bucket:protein-assets}") String bucket) {
         this.sketchRepository = sketchRepository;
@@ -70,7 +71,7 @@ public class SketchController {
         this.folderRepository = folderRepository;
         this.graphRepository = graphRepository;
         this.sketchMetaRepository = sketchMetaRepository;
-        this.s3Service = s3Service;
+        this.fileService = fileService;
         this.thumbnailRenderService = thumbnailRenderService;
         this.bucket = bucket;
     }
@@ -157,7 +158,6 @@ public class SketchController {
             sketch = sketchRepository.save(sketch);
 
             String s3Key = buildS3Key(userId, sketch.getId());
-            sketch.setS3Key(s3Key);
 
             byte[] initialContent;
             if (type == 3) {
@@ -168,7 +168,7 @@ public class SketchController {
                 initialContent = "{}".getBytes(StandardCharsets.UTF_8);
             }
 
-            s3Service.uploadBytes(bucket, s3Key, initialContent, "application/json");
+            sketch.setFile(fileService.upload(bucket, s3Key, initialContent, "application/json", user));
 
             sketch = sketchRepository.save(sketch);
             return ResponseEntity.ok(SketchDTO.from(sketch, S3_DOWNLOAD_BASE, 0L));
@@ -212,16 +212,16 @@ public class SketchController {
             Users user = resolveUser(userId);
             Sketch sketch = resolveSketch(id, user);
 
-            if (sketch.getS3Key() == null || sketch.getS3Key().isBlank()) {
-                sketch.setS3Key(buildS3Key(userId, id));
-            }
-
             if (name != null && !name.isBlank()) {
                 sketch.setName(name.trim());
             }
 
             byte[] data = sceneGraphJson.getBytes(StandardCharsets.UTF_8);
-            s3Service.uploadBytes(bucket, sketch.getS3Key(), data, "application/json");
+            if (sketch.getFile() == null) {
+                sketch.setFile(fileService.upload(bucket, buildS3Key(userId, id), data, "application/json", user));
+            } else {
+                fileService.update(sketch.getFile().getId(), data, "application/json");
+            }
 
             sketchRepository.save(sketch);
 
@@ -261,7 +261,7 @@ public class SketchController {
                 LOGGER.warning("Could not trigger async thumbnail render: " + e.getMessage());
             }
 
-            return ResponseEntity.ok(Map.of("synced", true, "s3Key", sketch.getS3Key()));
+            return ResponseEntity.ok(Map.of("synced", true, "fileId", sketch.getFile().getId()));
         } catch (ResponseStatusException e) {
             throw e;
         } catch (Exception e) {
@@ -278,13 +278,13 @@ public class SketchController {
             Users user = resolveUser(userId);
             Sketch sketch = resolveSketch(id, user);
 
-            if (sketch.getS3Key() == null || sketch.getS3Key().isBlank()) {
+            if (sketch.getFile() == null) {
                 return ResponseEntity.ok()
                         .contentType(MediaType.APPLICATION_JSON)
                         .body("{}");
             }
 
-            InputStream stream = s3Service.downloadFile(bucket, sketch.getS3Key());
+            InputStream stream = fileService.download(sketch.getFile().getId());
             return ResponseEntity.ok()
                     .header(HttpHeaders.CONTENT_DISPOSITION,
                             "inline; filename=\"scenegraph.json\"")
@@ -309,14 +309,16 @@ public class SketchController {
 
             String thumbKey = "sketches/" + userId + "/" + id + "/thumbnail.png";
             byte[] data = file.getBytes();
-            s3Service.uploadBytes(bucket, thumbKey, data, "image/png");
+            FileAsset thumbnailFile = sketch.getThumbnailFile() == null
+                    ? fileService.upload(bucket, thumbKey, data, "image/png", user)
+                    : fileService.update(sketch.getThumbnailFile().getId(), data, "image/png");
 
-            sketch.setThumbnailKey(thumbKey);
+            sketch.setThumbnailFile(thumbnailFile);
             sketchRepository.save(sketch);
 
             return ResponseEntity.ok(Map.of(
-                    "thumbnailKey", thumbKey,
-                    "thumbnailUrl", S3_DOWNLOAD_BASE + thumbKey
+                    "thumbnailFileId", thumbnailFile.getId(),
+                    "thumbnailUrl", S3_DOWNLOAD_BASE + thumbnailFile.getId()
             ));
         } catch (ResponseStatusException e) {
             throw e;
@@ -334,11 +336,11 @@ public class SketchController {
             Users user = resolveUser(userId);
             Sketch sketch = resolveSketch(id, user);
 
-            if (sketch.getS3Key() != null && !sketch.getS3Key().isBlank()) {
-                s3Service.deleteFile(bucket, sketch.getS3Key());
+            if (sketch.getFile() != null) {
+                fileService.delete(sketch.getFile().getId());
             }
-            if (sketch.getThumbnailKey() != null && !sketch.getThumbnailKey().isBlank()) {
-                s3Service.deleteFile(bucket, sketch.getThumbnailKey());
+            if (sketch.getThumbnailFile() != null) {
+                fileService.delete(sketch.getThumbnailFile().getId());
             }
 
             exportJobRepository.deleteBySketch(sketch);

@@ -71,8 +71,8 @@ public class CreatorController {
             gradient = "linear-gradient(135deg, #95ce3c 0%, #8b2c23 100%)";
         }
 
-        String thumbUrl = (ps.getThumbnailPath() != null && !ps.getThumbnailPath().isEmpty())
-                ? "/api/s3/download/" + ps.getThumbnailPath()
+        String thumbUrl = ps.getThumbnailFile() != null
+                ? "/api/s3/download/" + ps.getThumbnailFile().getId()
                 : null;
 
         return new PreviewDTO(

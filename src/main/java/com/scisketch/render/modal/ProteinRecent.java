@@ -26,14 +26,17 @@ public class ProteinRecent {
     @Column(name = "pdb_id", nullable = false)
     private String pdbId;
 
-    @Column(name = "original_image_key", nullable = false)
-    private String originalImageKey;
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "original_image_file_id", nullable = false)
+    private FileAsset originalImageFile;
 
-    @Column(name = "thumbnail_key")
-    private String thumbnailKey;
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "thumbnail_file_id")
+    private FileAsset thumbnailFile;
 
-    @Column(name = "icon_key")
-    private String iconKey;
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "icon_file_id")
+    private FileAsset iconFile;
 
     @Column(length = 500)
     private String title;
@@ -45,8 +48,9 @@ public class ProteinRecent {
     @Column(name = "source_type", nullable = false)
     private SourceType sourceType;
 
-    @Column(name = "pdb_file_key")
-    private String pdbFileKey;
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "pdb_file_file_id")
+    private FileAsset pdbFile;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
@@ -101,28 +105,28 @@ public class ProteinRecent {
         this.pdbId = pdbId;
     }
 
-    public String getOriginalImageKey() {
-        return originalImageKey;
+    public FileAsset getOriginalImageFile() {
+        return originalImageFile;
     }
 
-    public void setOriginalImageKey(String originalImageKey) {
-        this.originalImageKey = originalImageKey;
+    public void setOriginalImageFile(FileAsset originalImageFile) {
+        this.originalImageFile = originalImageFile;
     }
 
-    public String getThumbnailKey() {
-        return thumbnailKey;
+    public FileAsset getThumbnailFile() {
+        return thumbnailFile;
     }
 
-    public void setThumbnailKey(String thumbnailKey) {
-        this.thumbnailKey = thumbnailKey;
+    public void setThumbnailFile(FileAsset thumbnailFile) {
+        this.thumbnailFile = thumbnailFile;
     }
 
-    public String getIconKey() {
-        return iconKey;
+    public FileAsset getIconFile() {
+        return iconFile;
     }
 
-    public void setIconKey(String iconKey) {
-        this.iconKey = iconKey;
+    public void setIconFile(FileAsset iconFile) {
+        this.iconFile = iconFile;
     }
 
     public ProcessingStatus getStatus() {
@@ -189,11 +193,11 @@ public class ProteinRecent {
         this.sourceType = sourceType;
     }
 
-    public String getPdbFileKey() {
-        return pdbFileKey;
+    public FileAsset getPdbFile() {
+        return pdbFile;
     }
 
-    public void setPdbFileKey(String pdbFileKey) {
-        this.pdbFileKey = pdbFileKey;
+    public void setPdbFile(FileAsset pdbFile) {
+        this.pdbFile = pdbFile;
     }
 }

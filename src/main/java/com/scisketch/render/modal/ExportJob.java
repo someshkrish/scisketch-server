@@ -40,8 +40,9 @@ public class ExportJob {
     @Column(length = 1000)
     private String fileUrl;
 
-    @Column(name = "result_s3_key", length = 1000)
-    private String resultS3Key;
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "result_file_id")
+    private FileAsset resultFile;
 
     @Column(name = "result_filename", length = 255)
     private String resultFilename;
@@ -118,8 +119,8 @@ public class ExportJob {
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
 
-    public String getResultS3Key() { return resultS3Key; }
-    public void setResultS3Key(String resultS3Key) { this.resultS3Key = resultS3Key; }
+    public FileAsset getResultFile() { return resultFile; }
+    public void setResultFile(FileAsset resultFile) { this.resultFile = resultFile; }
 
     public String getResultFilename() { return resultFilename; }
     public void setResultFilename(String resultFilename) { this.resultFilename = resultFilename; }

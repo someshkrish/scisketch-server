@@ -2,8 +2,7 @@ package com.scisketch.render.controller.v1;
 
 import com.scisketch.render.modal.*;
 import com.scisketch.render.repository.*;
-import com.scisketch.render.security.S3KeyAccessPolicy;
-import com.scisketch.render.service.S3Service;
+import com.scisketch.render.service.FileService;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -45,8 +44,7 @@ public class DatasetController {
     private final GraphStyleOverrideRepository graphStyleOverrideRepository;
     private final GraphFilterRepository graphFilterRepository;
     private final SheetColumnTypeRepository sheetColumnTypeRepository;
-    private final S3Service s3Service;
-    private final S3KeyAccessPolicy s3KeyAccessPolicy;
+    private final FileService fileService;
     private final String bucket;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -60,8 +58,7 @@ public class DatasetController {
                              GraphStyleOverrideRepository graphStyleOverrideRepository,
                              GraphFilterRepository graphFilterRepository,
                              SheetColumnTypeRepository sheetColumnTypeRepository,
-                             S3Service s3Service,
-                             S3KeyAccessPolicy s3KeyAccessPolicy,
+                             FileService fileService,
                              @Value("${s3.bucket:protein-assets}") String bucket) {
         this.datasetRepository = datasetRepository;
         this.analysisRepository = analysisRepository;
@@ -73,8 +70,7 @@ public class DatasetController {
         this.graphStyleOverrideRepository = graphStyleOverrideRepository;
         this.graphFilterRepository = graphFilterRepository;
         this.sheetColumnTypeRepository = sheetColumnTypeRepository;
-        this.s3Service = s3Service;
-        this.s3KeyAccessPolicy = s3KeyAccessPolicy;
+        this.fileService = fileService;
         this.bucket = bucket;
     }
 
@@ -152,13 +148,14 @@ public class DatasetController {
 
             String jsonString = objectMapper.writeValueAsString(sheetMap);
             String s3Key = "datasets/" + userId + "/" + projectId + "/" + UUID.randomUUID().toString() + "_" + name + ".json";
-            s3Service.uploadBytes(bucket, s3Key, jsonString.getBytes(StandardCharsets.UTF_8), "application/json");
+            FileAsset file = fileService.upload(bucket, s3Key, jsonString.getBytes(StandardCharsets.UTF_8),
+                    "application/json", user);
 
             Dataset dataset = new Dataset();
             dataset.setOwner(user);
             dataset.setName(name);
             dataset.setProjectId(projectId);
-            dataset.setFilePath(s3Key);
+            dataset.setFile(file);
             dataset.setTableFormat(tableFormat);
 
             dataset = datasetRepository.save(dataset);
@@ -232,8 +229,8 @@ public class DatasetController {
                     List<String> subCols = new ArrayList<>();
                     List<Map<String, Object>> subRows = new ArrayList<>();
                     try {
-                        if (sd.getFilePath() != null && sd.getFilePath().startsWith("sub_datasets/")) {
-                            try (InputStream is = s3Service.downloadFile(bucket, sd.getFilePath())) {
+                        if (sd.getFile() != null) {
+                            try (InputStream is = fileService.download(sd.getFile().getId())) {
                                 JsonNode s3Node = objectMapper.readTree(is);
                                 if (s3Node.has("columns")) {
                                     for (JsonNode node : s3Node.get("columns")) {
@@ -310,8 +307,8 @@ public class DatasetController {
                     if (metaMap.containsKey("columnTypes")) {
                         columnTypes = (List<String>) metaMap.get("columnTypes");
                     }
-                } else {
-                    try (InputStream is = s3Service.downloadFile(bucket, dataset.getFilePath())) {
+                } else if (dataset.getFile() != null) {
+                    try (InputStream is = fileService.download(dataset.getFile().getId())) {
                         JsonNode s3Node = objectMapper.readTree(is);
                         if (s3Node.has("columns")) {
                             for (JsonNode node : s3Node.get("columns")) {
@@ -345,12 +342,13 @@ public class DatasetController {
                 sheetMap.put("analyses", Collections.emptyList());
 
                 String jsonString = objectMapper.writeValueAsString(sheetMap);
-                String s3Key = dataset.getFilePath();
-                if (s3Key == null || s3Key.isBlank() || !s3Key.startsWith("datasets/")) {
-                    s3Key = "datasets/" + userId + "/" + dataset.getProjectId() + "/" + UUID.randomUUID().toString() + "_" + dataset.getName() + ".json";
-                    dataset.setFilePath(s3Key);
+                byte[] jsonBytes = jsonString.getBytes(StandardCharsets.UTF_8);
+                if (dataset.getFile() == null) {
+                    String s3Key = "datasets/" + userId + "/" + dataset.getProjectId() + "/" + UUID.randomUUID().toString() + "_" + dataset.getName() + ".json";
+                    dataset.setFile(fileService.upload(bucket, s3Key, jsonBytes, "application/json", user));
+                } else {
+                    fileService.update(dataset.getFile().getId(), jsonBytes, "application/json");
                 }
-                s3Service.uploadBytes(bucket, s3Key, jsonString.getBytes(StandardCharsets.UTF_8), "application/json");
             }
 
             dataset = datasetRepository.save(dataset);
@@ -419,15 +417,15 @@ public class DatasetController {
                 Map<String, Object> sheetMap = new LinkedHashMap<>();
                 sheetMap.put("id", d.getId());
                 sheetMap.put("name", d.getName());
-                sheetMap.put("fileId", d.getFilePath());
+                sheetMap.put("fileId", d.getFile() != null ? d.getFile().getId() : null);
                 sheetMap.put("project_id", d.getProjectId());
 
                 List<String> columns = new ArrayList<>();
                 String tableFormat = d.getTableFormat() != null ? d.getTableFormat() : "xy";
 
                 try {
-                    if (d.getFilePath() != null && d.getFilePath().startsWith("datasets/")) {
-                        try (InputStream is = s3Service.downloadFile(bucket, d.getFilePath())) {
+                    if (d.getFile() != null) {
+                        try (InputStream is = fileService.download(d.getFile().getId())) {
                             JsonNode s3Node = objectMapper.readTree(is);
                             if (s3Node.has("columns")) {
                                 for (JsonNode node : s3Node.get("columns")) {
@@ -590,10 +588,10 @@ public class DatasetController {
                 ));
             } else {
                 byte[] data = file.getBytes();
-                s3Service.uploadBytes(bucket, s3Key, data, file.getContentType());
+                FileAsset uploaded = fileService.upload(bucket, s3Key, data, file.getContentType(), user);
 
                 return ResponseEntity.ok(Map.of(
-                        "s3_key", s3Key,
+                        "fileId", uploaded.getId(),
                         "filename", filename
                 ));
             }
@@ -750,13 +748,14 @@ public class DatasetController {
 
         String jsonString = objectMapper.writeValueAsString(sheetMap);
         String s3Key = "datasets/" + userId + "/" + projectId + "/" + UUID.randomUUID().toString() + "_" + sheetName + ".json";
-        s3Service.uploadBytes(bucket, s3Key, jsonString.getBytes(StandardCharsets.UTF_8), "application/json");
+        FileAsset file = fileService.upload(bucket, s3Key, jsonString.getBytes(StandardCharsets.UTF_8),
+                "application/json", user);
 
         Dataset dataset = new Dataset();
         dataset.setOwner(user);
         dataset.setName(sheetName);
         dataset.setProjectId(projectId);
-        dataset.setFilePath(s3Key);
+        dataset.setFile(file);
         dataset.setTableFormat("xy");
 
         dataset = datasetRepository.save(dataset);
@@ -773,20 +772,13 @@ public class DatasetController {
     @GetMapping("/image")
     public ResponseEntity<?> getImage(
             @AuthenticationPrincipal String userId,
-            @RequestParam("key") String key) {
+            @RequestParam("fileId") String fileId) {
         try {
             resolveUser(userId);
 
-            // Reject traversal and cross-tenant access to user-scoped objects.
-            s3KeyAccessPolicy.assertReadable(userId, key);
-
-            InputStream stream = s3Service.downloadFile(bucket, key);
-            String mimeType = "image/png";
-            if (key.endsWith(".jpg") || key.endsWith(".jpeg")) {
-                mimeType = "image/jpeg";
-            } else if (key.endsWith(".svg")) {
-                mimeType = "image/svg+xml";
-            }
+            FileAsset file = fileService.requireOwned(fileId, userId);
+            InputStream stream = fileService.download(fileId);
+            String mimeType = file.getContentType() != null ? file.getContentType() : "image/png";
 
             return ResponseEntity.ok()
                     .contentType(MediaType.parseMediaType(mimeType))
@@ -794,7 +786,7 @@ public class DatasetController {
         } catch (ResponseStatusException e) {
             throw e;
         } catch (Exception e) {
-            LOGGER.severe("Failed to download image " + key + ": " + e.getMessage());
+            LOGGER.severe("Failed to download image " + fileId + ": " + e.getMessage());
             return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
         }
     }
@@ -828,10 +820,6 @@ public class DatasetController {
                     subDataset.setName(subdatasetName);
                     subDataset.setTableFormat((String) item.get("tableFormat"));
                     subDataset.setInternal(true);
-
-                    String uuid = UUID.randomUUID().toString();
-                    String s3Key = "sub_datasets/sub_" + uuid + ".json";
-                    subDataset.setFilePath(s3Key);
                 }
 
                 Map<String, Object> subDataMap = new LinkedHashMap<>();
@@ -839,8 +827,14 @@ public class DatasetController {
                 subDataMap.put("rows", item.get("subdatasetdata"));
                 subDataMap.put("tableFormat", item.get("tableFormat"));
                 try {
-                    String subJson = objectMapper.writeValueAsString(subDataMap);
-                    s3Service.uploadBytes(bucket, subDataset.getFilePath(), subJson.getBytes(StandardCharsets.UTF_8), "application/json");
+                    byte[] subJsonBytes = objectMapper.writeValueAsString(subDataMap).getBytes(StandardCharsets.UTF_8);
+                    if (subDataset.getFile() == null) {
+                        String uuid = UUID.randomUUID().toString();
+                        String s3Key = "sub_datasets/sub_" + uuid + ".json";
+                        subDataset.setFile(fileService.upload(bucket, s3Key, subJsonBytes, "application/json", dataset.getOwner()));
+                    } else {
+                        fileService.update(subDataset.getFile().getId(), subJsonBytes, "application/json");
+                    }
                 } catch (Exception e) {
                     LOGGER.warning("Failed to upload subdataset S3 bytes: " + e.getMessage());
                 }
@@ -884,7 +878,8 @@ public class DatasetController {
                         graph.setSubDataset(subDataset);
                         graph.setName((String) gMap.get("name"));
                         graph.setType((String) gMap.get("type"));
-                        graph.setImageUrl((String) gMap.get("image"));
+                        graph.setImageFile(fileService.resolveGraphImageReference(
+                                (String) gMap.get("image"), bucket, dataset.getOwner()));
 
                         graph = graphRepository.save(graph);
 
@@ -985,15 +980,15 @@ public class DatasetController {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("id", d.getId());
         map.put("name", d.getName());
-        map.put("data", d.getFilePath());
+        map.put("data", d.getFile() != null ? d.getFile().getId() : null);
         map.put("project_id", d.getProjectId());
 
         List<String> columns = new ArrayList<>();
         String tableFormat = d.getTableFormat() != null ? d.getTableFormat() : "xy";
 
         try {
-            if (d.getFilePath() != null && d.getFilePath().startsWith("datasets/")) {
-                try (InputStream is = s3Service.downloadFile(bucket, d.getFilePath())) {
+            if (d.getFile() != null) {
+                try (InputStream is = fileService.download(d.getFile().getId())) {
                     JsonNode s3Node = objectMapper.readTree(is);
                     if (s3Node.has("columns")) {
                         for (JsonNode node : s3Node.get("columns")) {
@@ -1106,8 +1101,8 @@ public class DatasetController {
         }
 
         try {
-            if (d.getFilePath() != null && d.getFilePath().startsWith("datasets/")) {
-                try (InputStream is = s3Service.downloadFile(bucket, d.getFilePath())) {
+            if (d.getFile() != null) {
+                try (InputStream is = fileService.download(d.getFile().getId())) {
                     JsonNode s3Node = objectMapper.readTree(is);
                     List<String> columns = new ArrayList<>();
                     if (s3Node.has("columns")) {
@@ -1172,8 +1167,8 @@ public class DatasetController {
             List<String> subCols = new ArrayList<>();
             List<Map<String, Object>> subRows = new ArrayList<>();
             try {
-                if (sd.getFilePath() != null && sd.getFilePath().startsWith("sub_datasets/")) {
-                    try (InputStream is = s3Service.downloadFile(bucket, sd.getFilePath())) {
+                if (sd.getFile() != null) {
+                    try (InputStream is = fileService.download(sd.getFile().getId())) {
                         JsonNode s3Node = objectMapper.readTree(is);
                         if (s3Node.has("columns")) {
                             for (JsonNode node : s3Node.get("columns")) {
@@ -1213,7 +1208,7 @@ public class DatasetController {
                     gMap.put("id", g.getId());
                     gMap.put("name", g.getName());
                     gMap.put("type", g.getType());
-                    gMap.put("image", g.getImageUrl());
+                    gMap.put("image", g.getImageFile() != null ? g.getImageFile().getId() : null);
 
                     List<Map<String, Object>> filtersList = new ArrayList<>();
                     if (g.getFilters() != null) {

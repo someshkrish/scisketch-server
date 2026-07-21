@@ -7,6 +7,7 @@ import com.scisketch.render.repository.ExportJobRepository;
 import com.scisketch.render.repository.SketchRepository;
 import com.scisketch.render.repository.UsersRepository;
 import com.scisketch.render.service.ExportService;
+import com.scisketch.render.service.FileService;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.UrlResource;
 import org.springframework.http.HttpHeaders;
@@ -15,7 +16,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
-import org.springframework.beans.factory.annotation.Value;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -32,22 +32,18 @@ public class ExportController {
     private final ExportJobRepository exportJobRepository;
     private final SketchRepository sketchRepository;
     private final UsersRepository usersRepository;
-
-    @Value("${s3.bucket.download:sketch-download}")
-    private String downloadBucket;
-
-    private final com.scisketch.render.service.S3Service s3Service;
+    private final FileService fileService;
 
     public ExportController(ExportService exportService,
                             ExportJobRepository exportJobRepository,
                             SketchRepository sketchRepository,
                             UsersRepository usersRepository,
-                            com.scisketch.render.service.S3Service s3Service) {
+                            FileService fileService) {
         this.exportService = exportService;
         this.exportJobRepository = exportJobRepository;
         this.sketchRepository = sketchRepository;
         this.usersRepository = usersRepository;
-        this.s3Service = s3Service;
+        this.fileService = fileService;
     }
 
     @PostMapping("/{sketchId}/exports")
@@ -93,10 +89,9 @@ public class ExportController {
                     .orElseThrow(() -> new ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND, "Job not found"));
 
             String downloadUrl = null;
-            if ("COMPLETED".equalsIgnoreCase(job.getStatus()) && job.getResultS3Key() != null) {
-                downloadUrl = s3Service.generatePresignedDownloadUrl(
-                        downloadBucket,
-                        job.getResultS3Key(),
+            if ("COMPLETED".equalsIgnoreCase(job.getStatus()) && job.getResultFile() != null) {
+                downloadUrl = fileService.presignedDownloadUrl(
+                        job.getResultFile().getId(),
                         job.getResultFilename(),
                         job.getContentType()
                 );

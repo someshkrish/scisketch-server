@@ -29,8 +29,9 @@ public class Graph {
     @Column(nullable = false, length = 50)
     private String type;
 
-    @Column(name = "image_url", length = 1000)
-    private String imageUrl;
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "image_file_id")
+    private FileAsset imageFile;
 
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
@@ -103,12 +104,12 @@ public class Graph {
         this.type = type;
     }
 
-    public String getImageUrl() {
-        return imageUrl;
+    public FileAsset getImageFile() {
+        return imageFile;
     }
 
-    public void setImageUrl(String imageUrl) {
-        this.imageUrl = imageUrl;
+    public void setImageFile(FileAsset imageFile) {
+        this.imageFile = imageFile;
     }
 
     public LocalDateTime getCreatedAt() {

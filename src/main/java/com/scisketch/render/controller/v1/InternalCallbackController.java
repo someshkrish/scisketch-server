@@ -1,11 +1,13 @@
 package com.scisketch.render.controller.v1;
 
 import com.scisketch.render.modal.ExportJob;
+import com.scisketch.render.modal.FileAsset;
 import com.scisketch.render.modal.Sketch;
 import com.scisketch.render.modal.PublishedSketch;
 import com.scisketch.render.repository.ExportJobRepository;
 import com.scisketch.render.repository.SketchRepository;
 import com.scisketch.render.repository.PublishedSketchRepository;
+import com.scisketch.render.service.FileService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -24,16 +26,25 @@ public class InternalCallbackController {
     private final ExportJobRepository exportJobRepository;
     private final SketchRepository sketchRepository;
     private final PublishedSketchRepository publishedSketchRepository;
+    private final FileService fileService;
 
     @Value("${export.callback.token}")
     private String callbackToken;
 
-    public InternalCallbackController(ExportJobRepository exportJobRepository, 
+    @Value("${s3.bucket:protein-assets}")
+    private String assetsBucket;
+
+    @Value("${s3.bucket.download:sketch-download}")
+    private String downloadBucket;
+
+    public InternalCallbackController(ExportJobRepository exportJobRepository,
                                       SketchRepository sketchRepository,
-                                      PublishedSketchRepository publishedSketchRepository) {
+                                      PublishedSketchRepository publishedSketchRepository,
+                                      FileService fileService) {
         this.exportJobRepository = exportJobRepository;
         this.sketchRepository = sketchRepository;
         this.publishedSketchRepository = publishedSketchRepository;
+        this.fileService = fileService;
     }
 
     @PostMapping("/exports")
@@ -75,9 +86,17 @@ public class InternalCallbackController {
             Object resultObj = payload.get("result");
             if (resultObj instanceof Map) {
                 Map<?, ?> result = (Map<?, ?>) resultObj;
-                job.setResultS3Key((String) result.get("s3Key"));
+                String resultKey = (String) result.get("s3Key");
+                String resultContentType = (String) result.get("contentType");
+                long resultSizeBytes = result.get("sizeBytes") instanceof Number
+                        ? ((Number) result.get("sizeBytes")).longValue() : 0L;
+
                 job.setResultFilename((String) result.get("filename"));
-                job.setContentType((String) result.get("contentType"));
+                job.setContentType(resultContentType);
+                if (resultKey != null && !resultKey.isBlank()) {
+                    job.setResultFile(
+                            fileService.registerExisting(downloadBucket, resultKey, resultSizeBytes, resultContentType, job.getUser()));
+                }
             }
         } else if (upperStatus.equals("FAILED")) {
             job.setStatus("FAILED");
@@ -107,6 +126,10 @@ public class InternalCallbackController {
         String sketchId = (String) payload.get("sketchId");
         String status = (String) payload.get("status");
         String thumbnailKey = (String) payload.get("thumbnailKey");
+        Object sizeBytesObj = payload.get("sizeBytes");
+        long sizeBytes = sizeBytesObj instanceof Number ? ((Number) sizeBytesObj).longValue() : 0L;
+        String thumbnailContentType = payload.get("contentType") instanceof String
+                ? (String) payload.get("contentType") : "image/png";
 
         if (sketchId == null || status == null) {
             return ResponseEntity.badRequest().body(Map.of("error", "sketchId and status are required"));
@@ -126,8 +149,18 @@ public class InternalCallbackController {
             Optional<PublishedSketch> optionalPub = publishedSketchRepository.findById(sketchId);
             if (optionalPub.isPresent()) {
                 PublishedSketch pub = optionalPub.get();
-                pub.setThumbnailPath(thumbnailKey);
-                pub.setDemoPath(thumbnailKey);
+                FileAsset existingPubThumb = pub.getThumbnailFile();
+                FileAsset thumbFile;
+                if (existingPubThumb != null && existingPubThumb.getBucket().equals(assetsBucket)
+                        && existingPubThumb.getPath().equals(thumbnailKey)) {
+                    thumbFile = fileService.updateMetadata(existingPubThumb.getId(), sizeBytes, thumbnailContentType);
+                } else {
+                    // Published thumbnails must remain viewable by any browsing user.
+                    thumbFile = fileService.registerExisting(assetsBucket, thumbnailKey, sizeBytes,
+                            thumbnailContentType, pub.getSketch().getOwner(), true);
+                }
+                pub.setThumbnailFile(thumbFile);
+                pub.setDemoFile(thumbFile);
                 publishedSketchRepository.save(pub);
                 LOGGER.info(String.format("PublishedSketch %s thumbnail and demo updated to %s", sketchId, thumbnailKey));
                 return ResponseEntity.ok(Map.of("success", true));
@@ -137,7 +170,15 @@ public class InternalCallbackController {
         }
 
         Sketch sketch = optionalSketch.get();
-        sketch.setThumbnailKey(thumbnailKey);
+        FileAsset existingThumb = sketch.getThumbnailFile();
+        if (existingThumb != null && existingThumb.getBucket().equals(assetsBucket)
+                && existingThumb.getPath().equals(thumbnailKey)) {
+            // The async renderer overwrote the same key in place — just refresh bookkeeping.
+            fileService.updateMetadata(existingThumb.getId(), sizeBytes, thumbnailContentType);
+        } else {
+            sketch.setThumbnailFile(
+                    fileService.registerExisting(assetsBucket, thumbnailKey, sizeBytes, thumbnailContentType, sketch.getOwner()));
+        }
         sketchRepository.save(sketch);
 
         LOGGER.info(String.format("Sketch %s thumbnail updated to %s", sketchId, thumbnailKey));

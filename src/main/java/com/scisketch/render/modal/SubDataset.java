@@ -22,8 +22,9 @@ public class SubDataset {
     @Column(nullable = false, length = 255)
     private String name;
 
-    @Column(name = "file_path", nullable = false, length = 1000)
-    private String filePath;
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "file_id", nullable = false)
+    private FileAsset file;
 
     @Column(name = "table_format", length = 50)
     private String tableFormat;
@@ -83,12 +84,12 @@ public class SubDataset {
         this.name = name;
     }
 
-    public String getFilePath() {
-        return filePath;
+    public FileAsset getFile() {
+        return file;
     }
 
-    public void setFilePath(String filePath) {
-        this.filePath = filePath;
+    public void setFile(FileAsset file) {
+        this.file = file;
     }
 
     public String getTableFormat() {

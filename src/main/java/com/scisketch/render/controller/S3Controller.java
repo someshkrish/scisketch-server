@@ -1,8 +1,9 @@
 package com.scisketch.render.controller;
 
-import com.scisketch.render.security.S3KeyAccessPolicy;
-import com.scisketch.render.service.S3Service;
-import jakarta.servlet.http.HttpServletRequest;
+import com.scisketch.render.modal.FileAsset;
+import com.scisketch.render.modal.Users;
+import com.scisketch.render.repository.UsersRepository;
+import com.scisketch.render.service.FileService;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
@@ -23,15 +24,15 @@ import java.util.UUID;
 @RequestMapping("/s3")
 public class S3Controller {
 
-    private final S3Service s3Service;
-    private final S3KeyAccessPolicy s3KeyAccessPolicy;
+    private final FileService fileService;
+    private final UsersRepository usersRepository;
     private final String defaultBucket;
 
-    public S3Controller(S3Service s3Service,
-                        S3KeyAccessPolicy s3KeyAccessPolicy,
+    public S3Controller(FileService fileService,
+                        UsersRepository usersRepository,
                         @Value("${s3.bucket:protein-assets}") String defaultBucket) {
-        this.s3Service = s3Service;
-        this.s3KeyAccessPolicy = s3KeyAccessPolicy;
+        this.fileService = fileService;
+        this.usersRepository = usersRepository;
         this.defaultBucket = defaultBucket;
     }
 
@@ -40,6 +41,9 @@ public class S3Controller {
     public ResponseEntity<?> upload(@AuthenticationPrincipal String userId,
                                     @RequestParam("file") MultipartFile file) {
         try {
+            Users user = usersRepository.findById(userId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+
             // Never trust the client filename for the object key or temp path — sanitise and scope
             // the object under the caller's own namespace so uploads can't clobber other keys.
             String safeName = sanitizeFilename(file.getOriginalFilename());
@@ -49,34 +53,36 @@ public class S3Controller {
                     .resolve(UUID.randomUUID() + "_" + safeName);
             file.transferTo(tempFile.toFile());
 
-            s3Service.uploadFile(defaultBucket, key, tempFile.toString());
+            FileAsset uploaded = fileService.uploadFile(defaultBucket, key, tempFile.toString(),
+                    java.nio.file.Files.size(tempFile), file.getContentType(), user);
             java.nio.file.Files.deleteIfExists(tempFile);
 
-            return ResponseEntity.ok(java.util.Map.of("key", key));
+            return ResponseEntity.ok(java.util.Map.of("fileId", uploaded.getId()));
+        } catch (ResponseStatusException e) {
+            return ResponseEntity.status(e.getStatusCode())
+                    .body(java.util.Map.of("error", e.getReason() != null ? e.getReason() : "Upload failed"));
         } catch (Exception e) {
             return ResponseEntity.internalServerError()
                     .body(java.util.Map.of("error", "Upload failed"));
         }
     }
 
-    // Download endpoint
-    @GetMapping("/download/**")
+    // Download endpoint — resolves a fileId to its stored object, checking ownership.
+    @GetMapping("/download/{fileId}")
     public ResponseEntity<InputStreamResource> download(@AuthenticationPrincipal String userId,
-                                                        HttpServletRequest request) {
+                                                        @PathVariable String fileId) {
         try {
-            String key = request.getRequestURI()
-                    .substring(request.getRequestURI().indexOf("/s3/download/") + "/s3/download/".length());
-            key = java.net.URLDecoder.decode(key, java.nio.charset.StandardCharsets.UTF_8);
+            FileAsset file = fileService.requireOwned(fileId, userId);
+            InputStream s3Stream = fileService.download(fileId);
 
-            // Reject traversal and cross-tenant reads of user-scoped objects.
-            s3KeyAccessPolicy.assertReadable(userId, key);
-
-            InputStream s3Stream = s3Service.downloadFile(defaultBucket, key);
+            String filename = file.getPath().substring(file.getPath().lastIndexOf('/') + 1);
+            MediaType contentType = file.getContentType() != null
+                    ? MediaType.parseMediaType(file.getContentType())
+                    : MediaType.APPLICATION_OCTET_STREAM;
 
             return ResponseEntity.ok()
-                    .header(HttpHeaders.CONTENT_DISPOSITION,
-                            "inline; filename=\"" + key.substring(key.lastIndexOf('/') + 1) + "\"")
-                    .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                    .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + filename + "\"")
+                    .contentType(contentType)
                     .body(new InputStreamResource(s3Stream));
         } catch (ResponseStatusException e) {
             return ResponseEntity.status(e.getStatusCode()).build();

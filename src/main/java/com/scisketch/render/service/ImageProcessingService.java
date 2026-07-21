@@ -19,6 +19,7 @@ public class ImageProcessingService {
 
     private final RestTemplate restTemplate;
     private final ProteinRecentRepository repository;
+    private final FileService fileService;
 
     @Value("${scisketch.utils.url:http://localhost:5001}")
     private String utilsUrl;
@@ -26,9 +27,14 @@ public class ImageProcessingService {
     @Value("${scisketch.utils.token:secret_token}")
     private String utilsToken;
 
-    public ImageProcessingService(RestTemplate restTemplate, ProteinRecentRepository repository) {
+    @Value("${s3.bucket:protein-assets}")
+    private String bucket;
+
+    public ImageProcessingService(RestTemplate restTemplate, ProteinRecentRepository repository,
+            FileService fileService) {
         this.restTemplate = restTemplate;
         this.repository = repository;
+        this.fileService = fileService;
     }
 
     @Async
@@ -67,11 +73,30 @@ public class ImageProcessingService {
 
     private ProteinRecent updateProteinRecent(String id, Map<String, Object> response) {
         return repository.findById(id).map(p -> {
-            p.setThumbnailKey((String) response.get("thumb_md_key"));
-            p.setIconKey((String) response.get("thumb_sm_key"));
+            String thumbMdKey = (String) response.get("thumb_md_key");
+            String thumbSmKey = (String) response.get("thumb_sm_key");
+            long originalSize = sizeOf(response.get("original_size"));
+            long thumbMdSize = sizeOf(response.get("thumb_md_size"));
+            long thumbSmSize = sizeOf(response.get("thumb_sm_size"));
+
+            // process_image() crops the original in place at the same key — refresh its
+            // bookkeeping rather than registering a new FileAsset for the same object.
+            if (originalSize > 0 && p.getOriginalImageFile() != null) {
+                fileService.updateMetadata(p.getOriginalImageFile().getId(), originalSize, "image/png");
+            }
+            if (thumbMdKey != null) {
+                p.setThumbnailFile(fileService.registerExisting(bucket, thumbMdKey, thumbMdSize, "image/png", p.getUser()));
+            }
+            if (thumbSmKey != null) {
+                p.setIconFile(fileService.registerExisting(bucket, thumbSmKey, thumbSmSize, "image/png", p.getUser()));
+            }
             p.setStatus(ProcessingStatus.COMPLETED);
             return repository.save(p);
         }).orElse(null);
+    }
+
+    private static long sizeOf(Object value) {
+        return value instanceof Number ? ((Number) value).longValue() : 0L;
     }
 
     private ProteinRecent markAsFailed(String id) {

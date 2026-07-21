@@ -30,11 +30,13 @@ public class Sketch {
     @Column(nullable = false)
     private Integer type = 1;
 
-    @Column(name = "s3_key")
-    private String s3Key;
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "file_id")
+    private FileAsset file;
 
-    @Column(name = "thumbnail_key")
-    private String thumbnailKey;
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "thumbnail_file_id")
+    private FileAsset thumbnailFile;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "folder_id")
@@ -106,20 +108,20 @@ public class Sketch {
         this.type = type;
     }
 
-    public String getS3Key() {
-        return s3Key;
+    public FileAsset getFile() {
+        return file;
     }
 
-    public void setS3Key(String s3Key) {
-        this.s3Key = s3Key;
+    public void setFile(FileAsset file) {
+        this.file = file;
     }
 
-    public String getThumbnailKey() {
-        return thumbnailKey;
+    public FileAsset getThumbnailFile() {
+        return thumbnailFile;
     }
 
-    public void setThumbnailKey(String thumbnailKey) {
-        this.thumbnailKey = thumbnailKey;
+    public void setThumbnailFile(FileAsset thumbnailFile) {
+        this.thumbnailFile = thumbnailFile;
     }
 
     public LocalDateTime getCreatedAt() {

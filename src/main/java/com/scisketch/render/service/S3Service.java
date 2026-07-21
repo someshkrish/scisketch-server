@@ -8,6 +8,8 @@ import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
 
@@ -90,6 +92,11 @@ public class S3Service {
                 .bucket(bucketName)
                 .key(key)
                 .build());
+    }
+
+    /** Fetches size/content-type metadata for an object without downloading its body. */
+    public HeadObjectResponse headObject(String bucketName, String key) {
+        return s3Client.headObject(HeadObjectRequest.builder().bucket(bucketName).key(key).build());
     }
 
     public void copyObject(String sourceBucket, String sourceKey, String destBucket, String destKey) {

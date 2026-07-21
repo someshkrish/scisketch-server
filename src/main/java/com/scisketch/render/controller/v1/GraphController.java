@@ -2,7 +2,7 @@ package com.scisketch.render.controller.v1;
 
 import com.scisketch.render.modal.*;
 import com.scisketch.render.repository.*;
-import com.scisketch.render.service.S3Service;
+import com.scisketch.render.service.FileService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
@@ -35,7 +35,7 @@ public class GraphController {
     private final SubDatasetRepository subDatasetRepository;
     private final UsersRepository usersRepository;
     private final SketchRepository sketchRepository;
-    private final S3Service s3Service;
+    private final FileService fileService;
     private final String bucket;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -45,7 +45,7 @@ public class GraphController {
                            SubDatasetRepository subDatasetRepository,
                            UsersRepository usersRepository,
                            SketchRepository sketchRepository,
-                           S3Service s3Service,
+                           FileService fileService,
                            @Value("${s3.bucket:protein-assets}") String bucket) {
         this.graphRepository = graphRepository;
         this.graphConfigRepository = graphConfigRepository;
@@ -53,7 +53,7 @@ public class GraphController {
         this.subDatasetRepository = subDatasetRepository;
         this.usersRepository = usersRepository;
         this.sketchRepository = sketchRepository;
-        this.s3Service = s3Service;
+        this.fileService = fileService;
         this.bucket = bucket;
     }
 
@@ -136,14 +136,13 @@ public class GraphController {
                 subDataset = new SubDataset();
                 subDataset.setDataset(graph.getDataset());
                 subDataset.setName("SubData for " + graph.getName());
-                
+
                 String uuid = UUID.randomUUID().toString();
                 String s3Key = "sub_datasets/sub_" + uuid + ".json";
-                
+
                 String skeleton = "{\"columns\":[],\"rows\":[]}";
-                s3Service.uploadBytes(bucket, s3Key, skeleton.getBytes(StandardCharsets.UTF_8), "application/json");
-                
-                subDataset.setFilePath(s3Key);
+                subDataset.setFile(fileService.upload(bucket, s3Key, skeleton.getBytes(StandardCharsets.UTF_8),
+                        "application/json", graph.getDataset().getOwner()));
                 subDataset.setTableFormat("xy");
                 subDataset.setInternal(true);
                 
@@ -159,7 +158,7 @@ public class GraphController {
             graphMap.put("id", graph.getId());
             graphMap.put("name", graph.getName());
             graphMap.put("type", graph.getType());
-            graphMap.put("image_url", graph.getImageUrl());
+            graphMap.put("image_url", graph.getImageFile() != null ? "/api/s3/download/" + graph.getImageFile().getId() : null);
             graphMap.put("dataset_id", graph.getDataset().getId());
 
             List<Map<String, Object>> filtersList = new ArrayList<>();
@@ -191,7 +190,7 @@ public class GraphController {
             Map<String, Object> subMap = new LinkedHashMap<>();
             subMap.put("id", subDataset.getId());
             subMap.put("name", subDataset.getName());
-            subMap.put("file_path", subDataset.getFilePath());
+            subMap.put("file_path", subDataset.getFile() != null ? subDataset.getFile().getId() : null);
             subMap.put("table_format", subDataset.getTableFormat());
             response.put("sub_dataset", subMap);
 
@@ -231,13 +230,13 @@ public class GraphController {
         map.put("id", g.getId());
         map.put("name", g.getName());
         map.put("type", g.getType());
-        map.put("image_url", g.getImageUrl());
-        
+        map.put("image_url", g.getImageFile() != null ? "/api/s3/download/" + g.getImageFile().getId() : null);
+
         SubDataset sub = g.getSubDataset();
         if (sub != null) {
             map.put("sub_dataset_id", sub.getId());
             map.put("sub_dataset_name", sub.getName());
-            map.put("sub_dataset_file_path", sub.getFilePath());
+            map.put("sub_dataset_file_path", sub.getFile() != null ? sub.getFile().getId() : null);
         } else {
             map.put("sub_dataset_id", null);
             map.put("sub_dataset_name", null);
@@ -317,7 +316,7 @@ public class GraphController {
                 String img = (String) body.get("image_url");
                 if (img == null) img = (String) body.get("imageUrl");
                 if (img == null) img = (String) body.get("image");
-                graph.setImageUrl(img);
+                graph.setImageFile(fileService.resolveGraphImageReference(img, bucket, graph.getDataset().getOwner()));
             }
 
             // Update config

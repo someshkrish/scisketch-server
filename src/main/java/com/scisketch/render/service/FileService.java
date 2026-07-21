@@ -1,0 +1,200 @@
+package com.scisketch.render.service;
+
+import com.scisketch.render.modal.FileAsset;
+import com.scisketch.render.modal.Users;
+import com.scisketch.render.repository.FileAssetRepository;
+import com.scisketch.render.security.S3KeyAccessPolicy;
+import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.io.InputStream;
+
+/**
+ * Central façade for every stored object: wraps S3Service with the
+ * bookkeeping table (FileAsset/"files") that tracks who owns each object,
+ * where it lives, and how big it is. Every entity that used to store a raw
+ * S3 key now stores a FileAsset relation instead, resolved through here.
+ */
+@Service
+public class FileService {
+
+    private static final double BYTES_PER_MB = 1024.0 * 1024.0;
+
+    private final FileAssetRepository fileAssetRepository;
+    private final S3Service s3Service;
+    private final S3KeyAccessPolicy s3KeyAccessPolicy;
+
+    public FileService(FileAssetRepository fileAssetRepository, S3Service s3Service,
+            S3KeyAccessPolicy s3KeyAccessPolicy) {
+        this.fileAssetRepository = fileAssetRepository;
+        this.s3Service = s3Service;
+        this.s3KeyAccessPolicy = s3KeyAccessPolicy;
+    }
+
+    /** First-time upload of an in-memory blob: writes the S3 object and creates a new FileAsset row. */
+    public FileAsset upload(String bucket, String key, byte[] data, String contentType, Users owner) {
+        s3KeyAccessPolicy.validateKey(key);
+        s3Service.uploadBytes(bucket, key, data, contentType);
+        return registerExisting(bucket, key, data.length, contentType, owner);
+    }
+
+    /** First-time upload from a local temp file: writes the S3 object and creates a new FileAsset row. */
+    public FileAsset uploadFile(String bucket, String key, String localFilePath, long sizeBytes, String contentType,
+            Users owner) {
+        s3KeyAccessPolicy.validateKey(key);
+        s3Service.uploadFile(bucket, key, localFilePath);
+        return registerExisting(bucket, key, sizeBytes, contentType, owner);
+    }
+
+    /**
+     * Overwrites the S3 object behind an EXISTING FileAsset in place (e.g. sketch
+     * autosave, dataset re-upload). Refreshes size/contentType/updatedAt on the
+     * same row rather than creating a new one.
+     */
+    public FileAsset update(String fileId, byte[] data, String contentType) {
+        FileAsset file = require(fileId);
+        s3Service.uploadBytes(file.getBucket(), file.getPath(), data, contentType);
+        file.setSizeMb(data.length / BYTES_PER_MB);
+        file.setContentType(contentType);
+        return fileAssetRepository.save(file);
+    }
+
+    public InputStream download(String fileId) {
+        FileAsset file = require(fileId);
+        return s3Service.downloadFile(file.getBucket(), file.getPath());
+    }
+
+    /**
+     * Looks up a FileAsset and enforces that the caller owns it — the single
+     * ownership check backing every generic, client-facing download endpoint
+     * (S3Controller, DatasetController.getImage). Replaces the old key-prefix
+     * parsing in S3KeyAccessPolicy now that every object has a real owner.
+     */
+    public FileAsset requireOwned(String fileId, String userId) {
+        FileAsset file = require(fileId);
+        boolean owns = file.getUser() != null && userId != null && file.getUser().getId().equals(userId);
+        if (!file.isPublic() && !owns) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN, "Access denied");
+        }
+        return file;
+    }
+
+    /** Deletes both the S3 object and the FileAsset row. No-op if the fileId is null/unknown. */
+    public void delete(String fileId) {
+        if (fileId == null || fileId.isBlank()) return;
+        fileAssetRepository.findById(fileId).ifPresent(file -> {
+            s3Service.deleteFile(file.getBucket(), file.getPath());
+            fileAssetRepository.delete(file);
+        });
+    }
+
+    public String presignedDownloadUrl(String fileId, String filename, String contentType) {
+        FileAsset file = require(fileId);
+        return s3Service.generatePresignedDownloadUrl(file.getBucket(), file.getPath(), filename, contentType);
+    }
+
+    /** Copies an already-tracked object to a new key, creating a new (owner-private) FileAsset row for the copy. */
+    public FileAsset copy(FileAsset sourceFile, String destKey, Users owner) {
+        return copy(sourceFile, destKey, owner, false);
+    }
+
+    /**
+     * Copies an already-tracked object to a new key. When {@code makePublic} is true the
+     * resulting FileAsset is viewable by any authenticated user regardless of owner —
+     * used for published-template thumbnail/demo images, which the template gallery
+     * must be able to show to users other than the publisher.
+     */
+    public FileAsset copy(FileAsset sourceFile, String destKey, Users owner, boolean makePublic) {
+        s3KeyAccessPolicy.validateKey(destKey);
+        s3Service.copyObject(sourceFile.getBucket(), sourceFile.getPath(), sourceFile.getBucket(), destKey);
+        FileAsset copied = registerExisting(sourceFile.getBucket(), destKey, sourceFile.getSizeMb() == null ? 0
+                : Math.round(sourceFile.getSizeMb() * BYTES_PER_MB), sourceFile.getContentType(), owner);
+        if (makePublic) {
+            copied.setPublic(true);
+            copied = fileAssetRepository.save(copied);
+        }
+        return copied;
+    }
+
+    /**
+     * Copies a raw (never-tracked) source object — e.g. a chart-preview PNG written
+     * directly by scisketch-utils — to a new key, creating a new FileAsset row for
+     * the copy. Size/content-type are read back from S3 via HEAD since the caller
+     * never had them (the source was never registered).
+     */
+    public FileAsset copyRaw(String sourceBucket, String sourceKey, String destBucket, String destKey, Users owner) {
+        s3KeyAccessPolicy.validateKey(destKey);
+        s3Service.copyObject(sourceBucket, sourceKey, destBucket, destKey);
+        var head = s3Service.headObject(destBucket, destKey);
+        return registerExisting(destBucket, destKey, head.contentLength(), head.contentType(), owner);
+    }
+
+    /** Registers an object that another process (node-microservice, scisketch-utils) already wrote to S3. */
+    public FileAsset registerExisting(String bucket, String key, long sizeBytes, String contentType, Users owner) {
+        return registerExisting(bucket, key, sizeBytes, contentType, owner, false);
+    }
+
+    /** Same as {@link #registerExisting(String, String, long, String, Users)} but marks the row public — see {@link #copy(FileAsset, String, Users, boolean)}. */
+    public FileAsset registerExisting(String bucket, String key, long sizeBytes, String contentType, Users owner,
+            boolean makePublic) {
+        FileAsset file = new FileAsset();
+        file.setBucket(bucket);
+        file.setPath(key);
+        file.setSizeMb(sizeBytes / BYTES_PER_MB);
+        file.setContentType(contentType);
+        file.setUser(owner);
+        file.setPublic(makePublic);
+        return fileAssetRepository.save(file);
+    }
+
+    /**
+     * Refreshes size/contentType on an existing FileAsset row without touching S3 —
+     * used when another process already overwrote the object at the same key
+     * (e.g. an async thumbnail re-render) and only the bookkeeping needs updating.
+     */
+    public FileAsset updateMetadata(String fileId, long sizeBytes, String contentType) {
+        FileAsset file = require(fileId);
+        file.setSizeMb(sizeBytes / BYTES_PER_MB);
+        file.setContentType(contentType);
+        return fileAssetRepository.save(file);
+    }
+
+    /**
+     * Resolves a Graph.imageFile reference from a client-supplied "image" value that
+     * may be a bare fileId (steady state — the client echoes back what buildItemsList
+     * gave it) or a legacy "...?key=<key>" URL pointing at a raw, never-tracked object
+     * (the chart-base64 preview flow, written directly by scisketch-utils). Returns
+     * null for null/blank/unrecognized input rather than throwing, since this is
+     * user-supplied data being merged into an entity, not a security-checked read.
+     */
+    public FileAsset resolveGraphImageReference(String rawValue, String defaultBucket, Users owner) {
+        if (rawValue == null || rawValue.isBlank()) {
+            return null;
+        }
+        int keyIndex = rawValue.indexOf("key=");
+        if (keyIndex != -1) {
+            String key;
+            try {
+                key = java.net.URLDecoder.decode(rawValue.substring(keyIndex + 4), java.nio.charset.StandardCharsets.UTF_8);
+            } catch (Exception e) {
+                return null;
+            }
+            if (key.isBlank()) {
+                return null;
+            }
+            try {
+                var head = s3Service.headObject(defaultBucket, key);
+                return registerExisting(defaultBucket, key, head.contentLength(), head.contentType(), owner);
+            } catch (Exception e) {
+                return null;
+            }
+        }
+        return fileAssetRepository.findById(rawValue).orElse(null);
+    }
+
+    private FileAsset require(String fileId) {
+        return fileAssetRepository.findById(fileId)
+                .orElseThrow(() -> new ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND,
+                        "File not found"));
+    }
+}

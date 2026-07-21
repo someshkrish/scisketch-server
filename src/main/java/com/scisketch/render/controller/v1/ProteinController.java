@@ -1,12 +1,13 @@
 package com.scisketch.render.controller.v1;
 
+import com.scisketch.render.modal.FileAsset;
 import com.scisketch.render.modal.ProcessingStatus;
 import com.scisketch.render.modal.ProteinRecent;
 import com.scisketch.render.modal.Users;
 import com.scisketch.render.repository.ProteinRecentRepository;
 import com.scisketch.render.repository.UsersRepository;
 import com.scisketch.render.service.ImageProcessingService;
-import com.scisketch.render.service.S3Service;
+import com.scisketch.render.service.FileService;
 import com.scisketch.render.service.PdbMetadataService;
 import com.scisketch.render.modal.SourceType;
 import org.springframework.data.domain.Page;
@@ -29,18 +30,18 @@ public class ProteinController {
 
     private final ProteinRecentRepository proteinRecentRepository;
     private final UsersRepository usersRepository;
-    private final S3Service s3Service;
+    private final FileService fileService;
     private final ImageProcessingService imageProcessingService;
     private final PdbMetadataService pdbMetadataService;
 
     public ProteinController(ProteinRecentRepository proteinRecentRepository,
             UsersRepository usersRepository,
-            S3Service s3Service,
+            FileService fileService,
             ImageProcessingService imageProcessingService,
             PdbMetadataService pdbMetadataService) {
         this.proteinRecentRepository = proteinRecentRepository;
         this.usersRepository = usersRepository;
-        this.s3Service = s3Service;
+        this.fileService = fileService;
         this.imageProcessingService = imageProcessingService;
         this.pdbMetadataService = pdbMetadataService;
     }
@@ -74,12 +75,11 @@ public class ProteinController {
                 }
 
                 // Cleanup old files before overwriting
-                String bucket = "protein-assets";
-                s3Service.deleteFile(bucket, recent.getOriginalImageKey());
-                if (recent.getThumbnailKey() != null)
-                    s3Service.deleteFile(bucket, recent.getThumbnailKey());
-                if (recent.getIconKey() != null)
-                    s3Service.deleteFile(bucket, recent.getIconKey());
+                fileService.delete(recent.getOriginalImageFile().getId());
+                if (recent.getThumbnailFile() != null)
+                    fileService.delete(recent.getThumbnailFile().getId());
+                if (recent.getIconFile() != null)
+                    fileService.delete(recent.getIconFile().getId());
             } else {
                 recent = new ProteinRecent();
                 recent.setUser(user);
@@ -101,7 +101,8 @@ public class ProteinController {
 
             // Save temporarily and upload original image
             file.transferTo(tempImage);
-            s3Service.uploadFile(bucket, key, tempImage.getAbsolutePath());
+            FileAsset originalImageFile = fileService.uploadFile(bucket, key, tempImage.getAbsolutePath(),
+                    tempImage.length(), file.getContentType(), user);
             java.nio.file.Files.deleteIfExists(tempImage.toPath());
 
             // Handle PDB File upload if provided
@@ -110,12 +111,13 @@ public class ProteinController {
                 String pdbKey = "pdb/" + System.currentTimeMillis() + "_" + safePdbName;
                 File tempPdb = File.createTempFile("pdb_", "_" + safePdbName);
                 pdbFile.transferTo(tempPdb);
-                s3Service.uploadFile(bucket, pdbKey, tempPdb.getAbsolutePath());
+                FileAsset pdbFileAsset = fileService.uploadFile(bucket, pdbKey, tempPdb.getAbsolutePath(),
+                        tempPdb.length(), pdbFile.getContentType(), user);
                 java.nio.file.Files.deleteIfExists(tempPdb.toPath());
-                recent.setPdbFileKey(pdbKey);
+                recent.setPdbFile(pdbFileAsset);
             }
 
-            recent.setOriginalImageKey(key);
+            recent.setOriginalImageFile(originalImageFile);
             recent.setStyleMetadata(styleMetadata);
             recent.setStatus(ProcessingStatus.PROCESSING);
 
@@ -149,12 +151,15 @@ public class ProteinController {
             }
 
             // Cleanup S3
-            String bucket = "protein-assets";
-            s3Service.deleteFile(bucket, recent.getOriginalImageKey());
-            s3Service.deleteFile(bucket, recent.getThumbnailKey());
-            s3Service.deleteFile(bucket, recent.getIconKey());
-            if (recent.getPdbFileKey() != null) {
-                s3Service.deleteFile(bucket, recent.getPdbFileKey());
+            fileService.delete(recent.getOriginalImageFile().getId());
+            if (recent.getThumbnailFile() != null) {
+                fileService.delete(recent.getThumbnailFile().getId());
+            }
+            if (recent.getIconFile() != null) {
+                fileService.delete(recent.getIconFile().getId());
+            }
+            if (recent.getPdbFile() != null) {
+                fileService.delete(recent.getPdbFile().getId());
             }
 
             // Delete from DB

@@ -2,7 +2,7 @@ package com.scisketch.render.configuration;
 
 import com.scisketch.render.modal.*;
 import com.scisketch.render.repository.*;
-import com.scisketch.render.service.S3Service;
+import com.scisketch.render.service.FileService;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.stereotype.Component;
 import java.time.LocalDateTime;
@@ -20,7 +20,7 @@ public class DatabaseSeeder implements CommandLineRunner {
     private final PublishedSketchMetaRepository publishedSketchMetaRepository;
     private final PublishedSketchMetricsRepository publishedSketchMetricsRepository;
     private final UserToPublishedSketchesMappingRepository userToPublishedSketchesMappingRepository;
-    private final S3Service s3Service;
+    private final FileService fileService;
 
     public DatabaseSeeder(
             SketchRepository sketchRepository,
@@ -29,14 +29,14 @@ public class DatabaseSeeder implements CommandLineRunner {
             PublishedSketchMetaRepository publishedSketchMetaRepository,
             PublishedSketchMetricsRepository publishedSketchMetricsRepository,
             UserToPublishedSketchesMappingRepository userToPublishedSketchesMappingRepository,
-            S3Service s3Service) {
+            FileService fileService) {
         this.sketchRepository = sketchRepository;
         this.usersRepository = usersRepository;
         this.publishedSketchRepository = publishedSketchRepository;
         this.publishedSketchMetaRepository = publishedSketchMetaRepository;
         this.publishedSketchMetricsRepository = publishedSketchMetricsRepository;
         this.userToPublishedSketchesMappingRepository = userToPublishedSketchesMappingRepository;
-        this.s3Service = s3Service;
+        this.fileService = fileService;
     }
 
     @Override
@@ -167,14 +167,12 @@ public class DatabaseSeeder implements CommandLineRunner {
             sketch.setType(type);
             sketch = sketchRepository.save(sketch);
 
-            // S3 path configurations
-            String s3Key = "sketches/" + owner.getId() + "/" + sketch.getId() + "/scenegraph.json";
-            sketch.setS3Key(s3Key);
-            sketchRepository.save(sketch);
-
             // Upload minimal empty json to S3 for template copy compatibility
+            String s3Key = "sketches/" + owner.getId() + "/" + sketch.getId() + "/scenegraph.json";
             byte[] emptyJson = "{\"slides\":[]}".getBytes();
-            s3Service.uploadBytes("protein-assets", s3Key, emptyJson, "application/json");
+            FileAsset sketchFile = fileService.upload("protein-assets", s3Key, emptyJson, "application/json", owner);
+            sketch.setFile(sketchFile);
+            sketchRepository.save(sketch);
 
             // 2. Create PublishedSketch
             String publishedId = UUID.randomUUID().toString();
@@ -184,11 +182,9 @@ public class DatabaseSeeder implements CommandLineRunner {
             ps.setName(name);
             ps.setType(type);
             ps.setCategory(category);
-            
-            // Dummy paths
-            ps.setSketchPath(s3Key);
-            ps.setThumbnailPath("");
-            ps.setDemoPath("");
+
+            // Reuse the same underlying file — the seeder deliberately points both at the identical object.
+            ps.setSketchFile(sketchFile);
             ps = publishedSketchRepository.save(ps);
 
             // 3. Create Meta (description + references/acknowledgements)
