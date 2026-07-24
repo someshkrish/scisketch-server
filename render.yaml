@@ -1,0 +1,52 @@
+services:
+  - type: web
+    name: scisketch-server
+    runtime: docker
+    plan: free
+    region: oregon
+    healthCheckPath: /health
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod
+      - key: JAVA_TOOL_OPTIONS
+        value: "-Xmx400m -Xss512k"
+      - key: SPRING_DATASOURCE_URL
+        sync: false
+      - key: SPRING_DATASOURCE_USERNAME
+        sync: false
+      - key: SPRING_DATASOURCE_PASSWORD
+        sync: false
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_EXTERNAL_ENDPOINT
+        sync: false
+      - key: S3_ACCESS_KEY
+        sync: false
+      - key: S3_SECRET_KEY
+        sync: false
+      - key: S3_REGION
+        value: auto
+      - key: SCISKETCH_UTILS_URL
+        sync: false
+      - key: SCISKETCH_UTILS_TOKEN
+        sync: false
+      - key: EXPORT_MICROSERVICE_URL
+        sync: false
+      - key: EXPORT_NODE_INTERNAL_TOKEN
+        sync: false
+      - key: EXPORT_CALLBACK_TOKEN
+        sync: false
+      - key: SPRING_APPLICATION_URL
+        sync: false
+      - key: AUTH_OAUTH_BASE_URL
+        sync: false
+      - key: AUTH_OAUTH_FRONTEND_URL
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: MICROSOFT_CLIENT_ID
+        sync: false
+      - key: MICROSOFT_CLIENT_SECRET
+        sync: false
