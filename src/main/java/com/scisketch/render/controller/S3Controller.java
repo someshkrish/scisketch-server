@@ -1,6 +1,7 @@
 package com.scisketch.render.controller;
 
 import com.scisketch.render.modal.FileAsset;
+import com.scisketch.render.modal.FileCategory;
 import com.scisketch.render.modal.Users;
 import com.scisketch.render.repository.UsersRepository;
 import com.scisketch.render.service.FileService;
@@ -54,7 +55,7 @@ public class S3Controller {
             file.transferTo(tempFile.toFile());
 
             FileAsset uploaded = fileService.uploadFile(defaultBucket, key, tempFile.toString(),
-                    java.nio.file.Files.size(tempFile), file.getContentType(), user);
+                    java.nio.file.Files.size(tempFile), file.getContentType(), user, FileCategory.UPLOAD);
             java.nio.file.Files.deleteIfExists(tempFile);
 
             return ResponseEntity.ok(java.util.Map.of("fileId", uploaded.getId()));

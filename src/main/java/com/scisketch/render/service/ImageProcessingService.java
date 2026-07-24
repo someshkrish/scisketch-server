@@ -1,5 +1,6 @@
 package com.scisketch.render.service;
 
+import com.scisketch.render.modal.FileCategory;
 import com.scisketch.render.modal.ProcessingStatus;
 import com.scisketch.render.modal.ProteinRecent;
 import com.scisketch.render.repository.ProteinRecentRepository;
@@ -85,10 +86,12 @@ public class ImageProcessingService {
                 fileService.updateMetadata(p.getOriginalImageFile().getId(), originalSize, "image/png");
             }
             if (thumbMdKey != null) {
-                p.setThumbnailFile(fileService.registerExisting(bucket, thumbMdKey, thumbMdSize, "image/png", p.getUser()));
+                p.setThumbnailFile(fileService.registerExisting(bucket, thumbMdKey, thumbMdSize, "image/png",
+                        p.getUser(), FileCategory.PROTEIN));
             }
             if (thumbSmKey != null) {
-                p.setIconFile(fileService.registerExisting(bucket, thumbSmKey, thumbSmSize, "image/png", p.getUser()));
+                p.setIconFile(fileService.registerExisting(bucket, thumbSmKey, thumbSmSize, "image/png",
+                        p.getUser(), FileCategory.PROTEIN));
             }
             p.setStatus(ProcessingStatus.COMPLETED);
             return repository.save(p);

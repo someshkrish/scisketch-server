@@ -28,6 +28,10 @@ public class FileAsset {
     @Column(name = "content_type", length = 100)
     private String contentType;
 
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 30)
+    private FileCategory category;
+
     // True only for assets deliberately made publicly browsable — currently just
     // published-template thumbnails/demo images, which any authenticated user must
     // be able to view regardless of who published them. Everything else is owner-only.
@@ -100,6 +104,14 @@ public class FileAsset {
 
     public void setContentType(String contentType) {
         this.contentType = contentType;
+    }
+
+    public FileCategory getCategory() {
+        return category;
+    }
+
+    public void setCategory(FileCategory category) {
+        this.category = category;
     }
 
     public boolean isPublic() {

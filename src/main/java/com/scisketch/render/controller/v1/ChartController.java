@@ -1,5 +1,6 @@
 package com.scisketch.render.controller.v1;
 
+import com.scisketch.render.modal.FileCategory;
 import com.scisketch.render.modal.Sketch;
 import com.scisketch.render.modal.Users;
 import com.scisketch.render.repository.SketchRepository;
@@ -80,7 +81,7 @@ public class ChartController {
                         Sketch sketch = resolveSketch(projectId, user);
 
                         String thumbKey = "sketches/" + userId + "/" + projectId + "/thumbnail.png";
-                        sketch.setThumbnailFile(fileService.copyRaw(bucket, s3Key, bucket, thumbKey, user));
+                        sketch.setThumbnailFile(fileService.copyRaw(bucket, s3Key, bucket, thumbKey, user, FileCategory.SKETCH));
                         sketchRepository.save(sketch);
                     }
                 }

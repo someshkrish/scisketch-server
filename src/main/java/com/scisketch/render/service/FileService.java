@@ -1,6 +1,7 @@
 package com.scisketch.render.service;
 
 import com.scisketch.render.modal.FileAsset;
+import com.scisketch.render.modal.FileCategory;
 import com.scisketch.render.modal.Users;
 import com.scisketch.render.repository.FileAssetRepository;
 import com.scisketch.render.security.S3KeyAccessPolicy;
@@ -32,18 +33,19 @@ public class FileService {
     }
 
     /** First-time upload of an in-memory blob: writes the S3 object and creates a new FileAsset row. */
-    public FileAsset upload(String bucket, String key, byte[] data, String contentType, Users owner) {
+    public FileAsset upload(String bucket, String key, byte[] data, String contentType, Users owner,
+            FileCategory category) {
         s3KeyAccessPolicy.validateKey(key);
         s3Service.uploadBytes(bucket, key, data, contentType);
-        return registerExisting(bucket, key, data.length, contentType, owner);
+        return registerExisting(bucket, key, data.length, contentType, owner, category);
     }
 
     /** First-time upload from a local temp file: writes the S3 object and creates a new FileAsset row. */
     public FileAsset uploadFile(String bucket, String key, String localFilePath, long sizeBytes, String contentType,
-            Users owner) {
+            Users owner, FileCategory category) {
         s3KeyAccessPolicy.validateKey(key);
         s3Service.uploadFile(bucket, key, localFilePath);
-        return registerExisting(bucket, key, sizeBytes, contentType, owner);
+        return registerExisting(bucket, key, sizeBytes, contentType, owner, category);
     }
 
     /**
@@ -94,8 +96,8 @@ public class FileService {
     }
 
     /** Copies an already-tracked object to a new key, creating a new (owner-private) FileAsset row for the copy. */
-    public FileAsset copy(FileAsset sourceFile, String destKey, Users owner) {
-        return copy(sourceFile, destKey, owner, false);
+    public FileAsset copy(FileAsset sourceFile, String destKey, Users owner, FileCategory category) {
+        return copy(sourceFile, destKey, owner, category, false);
     }
 
     /**
@@ -104,11 +106,12 @@ public class FileService {
      * used for published-template thumbnail/demo images, which the template gallery
      * must be able to show to users other than the publisher.
      */
-    public FileAsset copy(FileAsset sourceFile, String destKey, Users owner, boolean makePublic) {
+    public FileAsset copy(FileAsset sourceFile, String destKey, Users owner, FileCategory category,
+            boolean makePublic) {
         s3KeyAccessPolicy.validateKey(destKey);
         s3Service.copyObject(sourceFile.getBucket(), sourceFile.getPath(), sourceFile.getBucket(), destKey);
         FileAsset copied = registerExisting(sourceFile.getBucket(), destKey, sourceFile.getSizeMb() == null ? 0
-                : Math.round(sourceFile.getSizeMb() * BYTES_PER_MB), sourceFile.getContentType(), owner);
+                : Math.round(sourceFile.getSizeMb() * BYTES_PER_MB), sourceFile.getContentType(), owner, category);
         if (makePublic) {
             copied.setPublic(true);
             copied = fileAssetRepository.save(copied);
@@ -122,27 +125,30 @@ public class FileService {
      * the copy. Size/content-type are read back from S3 via HEAD since the caller
      * never had them (the source was never registered).
      */
-    public FileAsset copyRaw(String sourceBucket, String sourceKey, String destBucket, String destKey, Users owner) {
+    public FileAsset copyRaw(String sourceBucket, String sourceKey, String destBucket, String destKey, Users owner,
+            FileCategory category) {
         s3KeyAccessPolicy.validateKey(destKey);
         s3Service.copyObject(sourceBucket, sourceKey, destBucket, destKey);
         var head = s3Service.headObject(destBucket, destKey);
-        return registerExisting(destBucket, destKey, head.contentLength(), head.contentType(), owner);
+        return registerExisting(destBucket, destKey, head.contentLength(), head.contentType(), owner, category);
     }
 
     /** Registers an object that another process (node-microservice, scisketch-utils) already wrote to S3. */
-    public FileAsset registerExisting(String bucket, String key, long sizeBytes, String contentType, Users owner) {
-        return registerExisting(bucket, key, sizeBytes, contentType, owner, false);
+    public FileAsset registerExisting(String bucket, String key, long sizeBytes, String contentType, Users owner,
+            FileCategory category) {
+        return registerExisting(bucket, key, sizeBytes, contentType, owner, category, false);
     }
 
-    /** Same as {@link #registerExisting(String, String, long, String, Users)} but marks the row public — see {@link #copy(FileAsset, String, Users, boolean)}. */
+    /** Same as the 6-arg overload but marks the row public — see {@link #copy(FileAsset, String, Users, FileCategory, boolean)}. */
     public FileAsset registerExisting(String bucket, String key, long sizeBytes, String contentType, Users owner,
-            boolean makePublic) {
+            FileCategory category, boolean makePublic) {
         FileAsset file = new FileAsset();
         file.setBucket(bucket);
         file.setPath(key);
         file.setSizeMb(sizeBytes / BYTES_PER_MB);
         file.setContentType(contentType);
         file.setUser(owner);
+        file.setCategory(category);
         file.setPublic(makePublic);
         return fileAssetRepository.save(file);
     }
@@ -184,7 +190,8 @@ public class FileService {
             }
             try {
                 var head = s3Service.headObject(defaultBucket, key);
-                return registerExisting(defaultBucket, key, head.contentLength(), head.contentType(), owner);
+                return registerExisting(defaultBucket, key, head.contentLength(), head.contentType(), owner,
+                        FileCategory.GRAPH);
             } catch (Exception e) {
                 return null;
             }

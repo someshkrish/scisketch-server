@@ -1,6 +1,7 @@
 package com.scisketch.render.controller.v1;
 
 import com.scisketch.render.modal.FileAsset;
+import com.scisketch.render.modal.FileCategory;
 import com.scisketch.render.modal.ProcessingStatus;
 import com.scisketch.render.modal.ProteinRecent;
 import com.scisketch.render.modal.Users;
@@ -102,7 +103,7 @@ public class ProteinController {
             // Save temporarily and upload original image
             file.transferTo(tempImage);
             FileAsset originalImageFile = fileService.uploadFile(bucket, key, tempImage.getAbsolutePath(),
-                    tempImage.length(), file.getContentType(), user);
+                    tempImage.length(), file.getContentType(), user, FileCategory.PROTEIN);
             java.nio.file.Files.deleteIfExists(tempImage.toPath());
 
             // Handle PDB File upload if provided
@@ -112,7 +113,7 @@ public class ProteinController {
                 File tempPdb = File.createTempFile("pdb_", "_" + safePdbName);
                 pdbFile.transferTo(tempPdb);
                 FileAsset pdbFileAsset = fileService.uploadFile(bucket, pdbKey, tempPdb.getAbsolutePath(),
-                        tempPdb.length(), pdbFile.getContentType(), user);
+                        tempPdb.length(), pdbFile.getContentType(), user, FileCategory.PROTEIN);
                 java.nio.file.Files.deleteIfExists(tempPdb.toPath());
                 recent.setPdbFile(pdbFileAsset);
             }

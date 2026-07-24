@@ -170,7 +170,8 @@ public class DatabaseSeeder implements CommandLineRunner {
             // Upload minimal empty json to S3 for template copy compatibility
             String s3Key = "sketches/" + owner.getId() + "/" + sketch.getId() + "/scenegraph.json";
             byte[] emptyJson = "{\"slides\":[]}".getBytes();
-            FileAsset sketchFile = fileService.upload("protein-assets", s3Key, emptyJson, "application/json", owner);
+            FileAsset sketchFile = fileService.upload("protein-assets", s3Key, emptyJson, "application/json", owner,
+                    FileCategory.SKETCH);
             sketch.setFile(sketchFile);
             sketchRepository.save(sketch);
 

@@ -200,4 +200,22 @@ public class ProteinRecent {
     public void setPdbFile(FileAsset pdbFile) {
         this.pdbFile = pdbFile;
     }
+
+    // Flat fileId accessors for clients (`/api/s3/download/{fileId}`) — the
+    // frontend reads these rather than digging into the nested FileAsset objects.
+    public String getOriginalImageKey() {
+        return originalImageFile != null ? originalImageFile.getId() : null;
+    }
+
+    public String getThumbnailKey() {
+        return thumbnailFile != null ? thumbnailFile.getId() : null;
+    }
+
+    public String getIconKey() {
+        return iconFile != null ? iconFile.getId() : null;
+    }
+
+    public String getPdbFileKey() {
+        return pdbFile != null ? pdbFile.getId() : null;
+    }
 }

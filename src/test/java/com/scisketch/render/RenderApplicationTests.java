@@ -96,6 +96,7 @@ class RenderApplicationTests {
         datasetFile.setPath("datasets/test.json");
         datasetFile.setSizeMb(0.01);
         datasetFile.setContentType("application/json");
+        datasetFile.setCategory(FileCategory.DATASET);
         datasetFile.setUser(user);
         datasetFile = fileAssetRepository.save(datasetFile);
 

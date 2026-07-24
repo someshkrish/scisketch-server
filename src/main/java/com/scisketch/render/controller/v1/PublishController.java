@@ -383,19 +383,20 @@ public class PublishController {
                         if (root.has("version")) newRoot.set("version", root.get("version"));
 
                         byte[] newBytes = objectMapper.writeValueAsString(newRoot).getBytes(StandardCharsets.UTF_8);
-                        extractedFile = fileService.upload(bucket, pubScenegraphKey, newBytes, "application/json", user);
+                        extractedFile = fileService.upload(bucket, pubScenegraphKey, newBytes, "application/json", user,
+                                FileCategory.PUBLISHED_TEMPLATE);
                     } else {
                         // Fallback: Copy full file if slide structure is not array
-                        extractedFile = fileService.copy(sketch.getFile(), pubScenegraphKey, user);
+                        extractedFile = fileService.copy(sketch.getFile(), pubScenegraphKey, user, FileCategory.PUBLISHED_TEMPLATE);
                     }
                 } catch (Exception e) {
                     LOGGER.warning("Could not extract active slide, copying full scenegraph: " + e.getMessage());
-                    extractedFile = fileService.copy(sketch.getFile(), pubScenegraphKey, user);
+                    extractedFile = fileService.copy(sketch.getFile(), pubScenegraphKey, user, FileCategory.PUBLISHED_TEMPLATE);
                 }
                 scenegraphFile = extractedFile;
             } else {
                 // 3 = Poster (or any other type), copy full scenegraph file
-                scenegraphFile = fileService.copy(sketch.getFile(), pubScenegraphKey, user);
+                scenegraphFile = fileService.copy(sketch.getFile(), pubScenegraphKey, user, FileCategory.PUBLISHED_TEMPLATE);
             }
 
             // 2. Process Thumbnail and Demo Images
@@ -403,8 +404,8 @@ public class PublishController {
             FileAsset demoFile = null;
             if (sketch.getThumbnailFile() != null) {
                 // Published thumbnails must be viewable by any browsing user, not just the publisher.
-                thumbnailFile = fileService.copy(sketch.getThumbnailFile(), pubThumbnailKey, user, true);
-                demoFile = fileService.copy(sketch.getThumbnailFile(), pubDemoKey, user, true);
+                thumbnailFile = fileService.copy(sketch.getThumbnailFile(), pubThumbnailKey, user, FileCategory.PUBLISHED_TEMPLATE, true);
+                demoFile = fileService.copy(sketch.getThumbnailFile(), pubDemoKey, user, FileCategory.PUBLISHED_TEMPLATE, true);
             }
 
             // Save actual file relations on model
@@ -548,12 +549,12 @@ public class PublishController {
 
             // 3. Duplicate scenegraph in S3
             if (ps.getSketchFile() != null) {
-                newSketch.setFile(fileService.copy(ps.getSketchFile(), newS3Key, user));
+                newSketch.setFile(fileService.copy(ps.getSketchFile(), newS3Key, user, FileCategory.SKETCH));
             }
 
             // 4. Duplicate thumbnail in S3
             if (ps.getThumbnailFile() != null) {
-                newSketch.setThumbnailFile(fileService.copy(ps.getThumbnailFile(), newThumbKey, user));
+                newSketch.setThumbnailFile(fileService.copy(ps.getThumbnailFile(), newThumbKey, user, FileCategory.SKETCH));
             }
 
             newSketch = sketchRepository.save(newSketch);

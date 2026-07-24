@@ -1,6 +1,7 @@
 package com.scisketch.render.controller.v1;
 
 import com.scisketch.render.modal.FileAsset;
+import com.scisketch.render.modal.FileCategory;
 import com.scisketch.render.modal.Sketch;
 import com.scisketch.render.modal.SketchDTO;
 import com.scisketch.render.modal.Users;
@@ -168,7 +169,7 @@ public class SketchController {
                 initialContent = "{}".getBytes(StandardCharsets.UTF_8);
             }
 
-            sketch.setFile(fileService.upload(bucket, s3Key, initialContent, "application/json", user));
+            sketch.setFile(fileService.upload(bucket, s3Key, initialContent, "application/json", user, FileCategory.SKETCH));
 
             sketch = sketchRepository.save(sketch);
             return ResponseEntity.ok(SketchDTO.from(sketch, S3_DOWNLOAD_BASE, 0L));
@@ -218,7 +219,7 @@ public class SketchController {
 
             byte[] data = sceneGraphJson.getBytes(StandardCharsets.UTF_8);
             if (sketch.getFile() == null) {
-                sketch.setFile(fileService.upload(bucket, buildS3Key(userId, id), data, "application/json", user));
+                sketch.setFile(fileService.upload(bucket, buildS3Key(userId, id), data, "application/json", user, FileCategory.SKETCH));
             } else {
                 fileService.update(sketch.getFile().getId(), data, "application/json");
             }
@@ -310,7 +311,7 @@ public class SketchController {
             String thumbKey = "sketches/" + userId + "/" + id + "/thumbnail.png";
             byte[] data = file.getBytes();
             FileAsset thumbnailFile = sketch.getThumbnailFile() == null
-                    ? fileService.upload(bucket, thumbKey, data, "image/png", user)
+                    ? fileService.upload(bucket, thumbKey, data, "image/png", user, FileCategory.SKETCH)
                     : fileService.update(sketch.getThumbnailFile().getId(), data, "image/png");
 
             sketch.setThumbnailFile(thumbnailFile);

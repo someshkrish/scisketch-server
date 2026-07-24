@@ -142,7 +142,7 @@ public class GraphController {
 
                 String skeleton = "{\"columns\":[],\"rows\":[]}";
                 subDataset.setFile(fileService.upload(bucket, s3Key, skeleton.getBytes(StandardCharsets.UTF_8),
-                        "application/json", graph.getDataset().getOwner()));
+                        "application/json", graph.getDataset().getOwner(), FileCategory.DATASET));
                 subDataset.setTableFormat("xy");
                 subDataset.setInternal(true);
                 

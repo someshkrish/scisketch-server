@@ -149,7 +149,7 @@ public class DatasetController {
             String jsonString = objectMapper.writeValueAsString(sheetMap);
             String s3Key = "datasets/" + userId + "/" + projectId + "/" + UUID.randomUUID().toString() + "_" + name + ".json";
             FileAsset file = fileService.upload(bucket, s3Key, jsonString.getBytes(StandardCharsets.UTF_8),
-                    "application/json", user);
+                    "application/json", user, FileCategory.DATASET);
 
             Dataset dataset = new Dataset();
             dataset.setOwner(user);
@@ -345,7 +345,7 @@ public class DatasetController {
                 byte[] jsonBytes = jsonString.getBytes(StandardCharsets.UTF_8);
                 if (dataset.getFile() == null) {
                     String s3Key = "datasets/" + userId + "/" + dataset.getProjectId() + "/" + UUID.randomUUID().toString() + "_" + dataset.getName() + ".json";
-                    dataset.setFile(fileService.upload(bucket, s3Key, jsonBytes, "application/json", user));
+                    dataset.setFile(fileService.upload(bucket, s3Key, jsonBytes, "application/json", user, FileCategory.DATASET));
                 } else {
                     fileService.update(dataset.getFile().getId(), jsonBytes, "application/json");
                 }
@@ -588,7 +588,7 @@ public class DatasetController {
                 ));
             } else {
                 byte[] data = file.getBytes();
-                FileAsset uploaded = fileService.upload(bucket, s3Key, data, file.getContentType(), user);
+                FileAsset uploaded = fileService.upload(bucket, s3Key, data, file.getContentType(), user, FileCategory.UPLOAD);
 
                 return ResponseEntity.ok(Map.of(
                         "fileId", uploaded.getId(),
@@ -749,7 +749,7 @@ public class DatasetController {
         String jsonString = objectMapper.writeValueAsString(sheetMap);
         String s3Key = "datasets/" + userId + "/" + projectId + "/" + UUID.randomUUID().toString() + "_" + sheetName + ".json";
         FileAsset file = fileService.upload(bucket, s3Key, jsonString.getBytes(StandardCharsets.UTF_8),
-                "application/json", user);
+                "application/json", user, FileCategory.DATASET);
 
         Dataset dataset = new Dataset();
         dataset.setOwner(user);
@@ -831,7 +831,7 @@ public class DatasetController {
                     if (subDataset.getFile() == null) {
                         String uuid = UUID.randomUUID().toString();
                         String s3Key = "sub_datasets/sub_" + uuid + ".json";
-                        subDataset.setFile(fileService.upload(bucket, s3Key, subJsonBytes, "application/json", dataset.getOwner()));
+                        subDataset.setFile(fileService.upload(bucket, s3Key, subJsonBytes, "application/json", dataset.getOwner(), FileCategory.DATASET));
                     } else {
                         fileService.update(subDataset.getFile().getId(), subJsonBytes, "application/json");
                     }

@@ -2,6 +2,7 @@ package com.scisketch.render.controller.v1;
 
 import com.scisketch.render.modal.ExportJob;
 import com.scisketch.render.modal.FileAsset;
+import com.scisketch.render.modal.FileCategory;
 import com.scisketch.render.modal.Sketch;
 import com.scisketch.render.modal.PublishedSketch;
 import com.scisketch.render.repository.ExportJobRepository;
@@ -95,7 +96,8 @@ public class InternalCallbackController {
                 job.setContentType(resultContentType);
                 if (resultKey != null && !resultKey.isBlank()) {
                     job.setResultFile(
-                            fileService.registerExisting(downloadBucket, resultKey, resultSizeBytes, resultContentType, job.getUser()));
+                            fileService.registerExisting(downloadBucket, resultKey, resultSizeBytes, resultContentType,
+                                    job.getUser(), FileCategory.EXPORT));
                 }
             }
         } else if (upperStatus.equals("FAILED")) {
@@ -157,7 +159,7 @@ public class InternalCallbackController {
                 } else {
                     // Published thumbnails must remain viewable by any browsing user.
                     thumbFile = fileService.registerExisting(assetsBucket, thumbnailKey, sizeBytes,
-                            thumbnailContentType, pub.getSketch().getOwner(), true);
+                            thumbnailContentType, pub.getSketch().getOwner(), FileCategory.PUBLISHED_TEMPLATE, true);
                 }
                 pub.setThumbnailFile(thumbFile);
                 pub.setDemoFile(thumbFile);
@@ -177,7 +179,8 @@ public class InternalCallbackController {
             fileService.updateMetadata(existingThumb.getId(), sizeBytes, thumbnailContentType);
         } else {
             sketch.setThumbnailFile(
-                    fileService.registerExisting(assetsBucket, thumbnailKey, sizeBytes, thumbnailContentType, sketch.getOwner()));
+                    fileService.registerExisting(assetsBucket, thumbnailKey, sizeBytes, thumbnailContentType,
+                            sketch.getOwner(), FileCategory.SKETCH));
         }
         sketchRepository.save(sketch);
 
