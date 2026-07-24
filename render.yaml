@@ -8,8 +8,8 @@ services:
     envVars:
       - key: SPRING_PROFILES_ACTIVE
         value: prod
-      - key: JWT_KEYSTORE_PATH
-        value: file:/etc/secrets/jwt-keystore.jks
+      - key: JWT_KEYSTORE_BASE64
+        sync: false
       - key: JAVA_TOOL_OPTIONS
         value: "-Xmx400m -Xss512k"
       - key: SPRING_DATASOURCE_URL
