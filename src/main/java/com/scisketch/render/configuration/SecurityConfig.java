@@ -70,6 +70,7 @@ public class SecurityConfig {
                         // Internal service routes are authenticated by InternalAuthFilter's
                         // shared-secret header rather than a user JWT.
                         .requestMatchers("/internal/**").hasRole("INTERNAL")
+                        .requestMatchers("/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated())
                 // Order: validate the internal shared secret first, then user JWT, then CSRF header.
                 .addFilterBefore(securityFilter, UsernamePasswordAuthenticationFilter.class)

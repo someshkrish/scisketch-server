@@ -3,6 +3,7 @@ package com.scisketch.render.configuration;
 import com.scisketch.render.modal.*;
 import com.scisketch.render.repository.*;
 import com.scisketch.render.service.FileService;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.stereotype.Component;
 import java.time.LocalDateTime;
@@ -13,6 +14,9 @@ import java.util.logging.Logger;
 @Component
 public class DatabaseSeeder implements CommandLineRunner {
     private static final Logger LOGGER = Logger.getLogger(DatabaseSeeder.class.getName());
+
+    @Value("${ADMIN_SEED_EMAIL:}")
+    private String adminSeedEmail;
 
     private final SketchRepository sketchRepository;
     private final UsersRepository usersRepository;
@@ -41,6 +45,8 @@ public class DatabaseSeeder implements CommandLineRunner {
 
     @Override
     public void run(String... args) throws Exception {
+        seedAdminRole();
+
         // Only seed if we don't have enough templates seeded and verified creators exist
         if (publishedSketchRepository.count() > 5 && usersRepository.existsByEmailIgnoreCase("akiko.iwasaki@yale.edu")) {
             LOGGER.info("Templates database already seeded.");
@@ -116,6 +122,20 @@ public class DatabaseSeeder implements CommandLineRunner {
                 142, 22);
 
         LOGGER.info("Seeding completed successfully.");
+    }
+
+    private void seedAdminRole() {
+        if (adminSeedEmail == null || adminSeedEmail.isBlank()) {
+            LOGGER.info("ADMIN_SEED_EMAIL not set; skipping admin role seed.");
+            return;
+        }
+        usersRepository.findByEmailIgnoreCase(adminSeedEmail).ifPresentOrElse(user -> {
+            if (user.getRole() != UserRole.ADMIN) {
+                user.setRole(UserRole.ADMIN);
+                usersRepository.save(user);
+                LOGGER.info("Promoted " + adminSeedEmail + " to ADMIN.");
+            }
+        }, () -> LOGGER.warning("ADMIN_SEED_EMAIL user not found yet: " + adminSeedEmail));
     }
 
     private Users getOrCreateUserForAuthor(String authorName, String authorAvatar) {
