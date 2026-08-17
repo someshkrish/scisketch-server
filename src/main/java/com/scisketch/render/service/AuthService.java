@@ -172,7 +172,8 @@ public class AuthService {
                 user.getDisplayName(),
                 user.getEmail(),
                 user.getProfileImageUrl(),
-                providers
+                providers,
+                user.getRole().name()
         );
     }
 
@@ -211,6 +212,7 @@ public class AuthService {
             String displayName,
             String email,
             String avatarUrl,
-            List<String> providers) {
+            List<String> providers,
+            String role) {
     }
 }
