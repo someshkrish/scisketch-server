@@ -13,5 +13,6 @@ public enum FileCategory {
     PROTEIN,
     PUBLISHED_TEMPLATE,
     UPLOAD,
-    EXPORT
+    EXPORT,
+    ICON
 }
