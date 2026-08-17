@@ -43,9 +43,15 @@ public class FileService {
     /** First-time upload from a local temp file: writes the S3 object and creates a new FileAsset row. */
     public FileAsset uploadFile(String bucket, String key, String localFilePath, long sizeBytes, String contentType,
             Users owner, FileCategory category) {
+        return uploadFile(bucket, key, localFilePath, sizeBytes, contentType, owner, category, false);
+    }
+
+    /** Same as the 7-arg overload but marks the row public — see {@link #copy(FileAsset, String, Users, FileCategory, boolean)}. */
+    public FileAsset uploadFile(String bucket, String key, String localFilePath, long sizeBytes, String contentType,
+            Users owner, FileCategory category, boolean makePublic) {
         s3KeyAccessPolicy.validateKey(key);
         s3Service.uploadFile(bucket, key, localFilePath);
-        return registerExisting(bucket, key, sizeBytes, contentType, owner, category);
+        return registerExisting(bucket, key, sizeBytes, contentType, owner, category, makePublic);
     }
 
     /**

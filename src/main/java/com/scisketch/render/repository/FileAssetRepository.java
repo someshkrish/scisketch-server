@@ -21,4 +21,6 @@ public interface FileAssetRepository extends JpaRepository<FileAsset, String> {
            "WHERE f.user.id = :userId AND f.category NOT IN (:excludedCategories) GROUP BY f.category")
     List<CategoryUsageRow> sumSizeByCategory(@Param("userId") String userId,
             @Param("excludedCategories") List<FileCategory> excludedCategories);
+
+    List<FileAsset> findByCategoryOrderByCreatedAtDesc(FileCategory category);
 }
