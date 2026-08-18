@@ -104,6 +104,19 @@ public final class IconKeyCodec {
         return dto;
     }
 
+    /**
+     * Phase 11e — same as the two-arg {@link #toDto(FileAsset, Icon)} but also
+     * attaches the icon's secondary tags, so AdminIconController and
+     * PublicIconController (which needs them from 11e onward, for the icon
+     * panel's OR-matching) build this identically rather than each
+     * hand-rolling the same `dto.put("tags", ...)` step.
+     */
+    public static Map<String, Object> toDto(FileAsset file, Icon icon, List<IconTag> tags) {
+        Map<String, Object> dto = toDto(file, icon);
+        dto.put("tags", icon == null ? List.of() : tagsDto(tags));
+        return dto;
+    }
+
     /** Phase 11c — an icon's secondary category/subcategory tags, in the shape the client expects. */
     public static List<Map<String, Object>> tagsDto(List<IconTag> tags) {
         return tags.stream().map(IconKeyCodec::tagDto).toList();

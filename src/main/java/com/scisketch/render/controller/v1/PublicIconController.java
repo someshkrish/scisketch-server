@@ -2,12 +2,15 @@ package com.scisketch.render.controller.v1;
 
 import com.scisketch.render.modal.FileAsset;
 import com.scisketch.render.modal.FileCategory;
+import com.scisketch.render.modal.Icon;
 import com.scisketch.render.modal.IconCategory;
 import com.scisketch.render.modal.IconSubcategory;
+import com.scisketch.render.modal.IconTag;
 import com.scisketch.render.repository.FileAssetRepository;
 import com.scisketch.render.repository.IconCategoryRepository;
 import com.scisketch.render.repository.IconRepository;
 import com.scisketch.render.repository.IconSubcategoryRepository;
+import com.scisketch.render.repository.IconTagRepository;
 import com.scisketch.render.service.IconKeyCodec;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -36,6 +39,10 @@ import java.util.stream.Collectors;
  * never carries its own hardcoded copy of it (a hard repo rule). Any
  * signed-in user can reach it, same as /published: the publish form needs
  * it and so does category browsing.</p>
+ *
+ * <p>Phase 11e -- /published now includes each icon's secondary tags, so
+ * the icon panel can implement §4's OR-matching (an icon appears under its
+ * primary category and every secondary tag's category).</p>
  */
 @RestController
 @RequestMapping("/icons/v1")
@@ -45,23 +52,30 @@ public class PublicIconController {
     private final IconCategoryRepository iconCategoryRepository;
     private final IconSubcategoryRepository iconSubcategoryRepository;
     private final IconRepository iconRepository;
+    private final IconTagRepository iconTagRepository;
 
     public PublicIconController(FileAssetRepository fileAssetRepository,
             IconCategoryRepository iconCategoryRepository,
             IconSubcategoryRepository iconSubcategoryRepository,
-            IconRepository iconRepository) {
+            IconRepository iconRepository,
+            IconTagRepository iconTagRepository) {
         this.fileAssetRepository = fileAssetRepository;
         this.iconCategoryRepository = iconCategoryRepository;
         this.iconSubcategoryRepository = iconSubcategoryRepository;
         this.iconRepository = iconRepository;
+        this.iconTagRepository = iconTagRepository;
     }
 
     @GetMapping("/published")
     public ResponseEntity<?> listPublished() {
         List<FileAsset> icons = fileAssetRepository.findByCategoryOrderByCreatedAtDesc(FileCategory.ICON);
-        return ResponseEntity.ok(icons.stream()
-                .map(file -> IconKeyCodec.toDto(file, iconRepository.findByFile_Id(file.getId()).orElse(null)))
-                .toList());
+        return ResponseEntity.ok(icons.stream().map(this::toDtoForFile).toList());
+    }
+
+    private Map<String, Object> toDtoForFile(FileAsset file) {
+        Icon icon = iconRepository.findByFile_Id(file.getId()).orElse(null);
+        List<IconTag> tags = icon == null ? List.of() : iconTagRepository.findByIcon_Id(icon.getId());
+        return IconKeyCodec.toDto(file, icon, tags);
     }
 
     @GetMapping("/taxonomy")

@@ -231,16 +231,12 @@ public class AdminIconController {
 
     private Map<String, Object> toDtoForFile(FileAsset file) {
         Icon icon = iconRepository.findByFile_Id(file.getId()).orElse(null);
-        Map<String, Object> dto = IconKeyCodec.toDto(file, icon);
-        dto.put("tags", icon == null ? List.of()
-                : IconKeyCodec.tagsDto(iconTagRepository.findByIcon_Id(icon.getId())));
-        return dto;
+        List<IconTag> tags = icon == null ? List.of() : iconTagRepository.findByIcon_Id(icon.getId());
+        return IconKeyCodec.toDto(file, icon, tags);
     }
 
-    private Map<String, Object> toDto(Icon icon, List<IconTag> tags) {
-        Map<String, Object> dto = IconKeyCodec.toDto(icon.getFile(), icon);
-        dto.put("tags", IconKeyCodec.tagsDto(tags));
-        return dto;
+    private static Map<String, Object> toDto(Icon icon, List<IconTag> tags) {
+        return IconKeyCodec.toDto(icon.getFile(), icon, tags);
     }
 
     /**
