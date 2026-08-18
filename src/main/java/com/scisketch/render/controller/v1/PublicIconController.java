@@ -2,14 +2,21 @@ package com.scisketch.render.controller.v1;
 
 import com.scisketch.render.modal.FileAsset;
 import com.scisketch.render.modal.FileCategory;
+import com.scisketch.render.modal.IconCategory;
+import com.scisketch.render.modal.IconSubcategory;
 import com.scisketch.render.repository.FileAssetRepository;
+import com.scisketch.render.repository.IconCategoryRepository;
+import com.scisketch.render.repository.IconSubcategoryRepository;
 import com.scisketch.render.service.IconKeyCodec;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * Phase 3e -- read-only listing of published icons for any signed-in user
@@ -22,20 +29,59 @@ import java.util.List;
  * by any signed-in user via the existing /s3/download/{fileId} (isPublic
  * short-circuits ownership); this endpoint only adds the missing piece,
  * knowing which fileIds exist.
+ *
+ * <p>Phase 11a adds /taxonomy -- the backend-served category/subcategory
+ * list from SciSketch_Taxonomy_v1.docx §2 (seeded by V4), so the client
+ * never carries its own hardcoded copy of it (a hard repo rule). Any
+ * signed-in user can reach it, same as /published: the publish form needs
+ * it and so does category browsing.</p>
  */
 @RestController
 @RequestMapping("/icons/v1")
 public class PublicIconController {
 
     private final FileAssetRepository fileAssetRepository;
+    private final IconCategoryRepository iconCategoryRepository;
+    private final IconSubcategoryRepository iconSubcategoryRepository;
 
-    public PublicIconController(FileAssetRepository fileAssetRepository) {
+    public PublicIconController(FileAssetRepository fileAssetRepository,
+            IconCategoryRepository iconCategoryRepository,
+            IconSubcategoryRepository iconSubcategoryRepository) {
         this.fileAssetRepository = fileAssetRepository;
+        this.iconCategoryRepository = iconCategoryRepository;
+        this.iconSubcategoryRepository = iconSubcategoryRepository;
     }
 
     @GetMapping("/published")
     public ResponseEntity<?> listPublished() {
         List<FileAsset> icons = fileAssetRepository.findByCategoryOrderByCreatedAtDesc(FileCategory.ICON);
         return ResponseEntity.ok(icons.stream().map(IconKeyCodec::toDto).toList());
+    }
+
+    @GetMapping("/taxonomy")
+    public ResponseEntity<?> taxonomy() {
+        List<IconSubcategory> subcategories = iconSubcategoryRepository.findAllByOrderByCategorySlugAscSortOrderAsc();
+        Map<String, List<IconSubcategory>> byCategory = subcategories.stream()
+                .collect(Collectors.groupingBy(IconSubcategory::getCategorySlug, LinkedHashMap::new, Collectors.toList()));
+
+        List<Map<String, Object>> result = iconCategoryRepository.findAllByOrderBySortOrderAsc().stream()
+                .map(category -> toDto(category, byCategory.getOrDefault(category.getSlug(), List.of())))
+                .toList();
+        return ResponseEntity.ok(result);
+    }
+
+    private static Map<String, Object> toDto(IconCategory category, List<IconSubcategory> subcategories) {
+        Map<String, Object> dto = new LinkedHashMap<>();
+        dto.put("slug", category.getSlug());
+        dto.put("name", category.getName());
+        dto.put("subcategories", subcategories.stream().map(PublicIconController::toDto).toList());
+        return dto;
+    }
+
+    private static Map<String, Object> toDto(IconSubcategory subcategory) {
+        Map<String, Object> dto = new LinkedHashMap<>();
+        dto.put("slug", subcategory.getSlug());
+        dto.put("name", subcategory.getName());
+        return dto;
     }
 }
