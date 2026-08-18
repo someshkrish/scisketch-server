@@ -67,21 +67,6 @@ public class FileService {
         return fileAssetRepository.save(file);
     }
 
-    /**
-     * Moves an existing FileAsset's underlying object to a new key in the same
-     * bucket, updating the row in place (same id, same row) — used when an
-     * icon's name/category (Phase 3f, encoded in the key) changes, since that
-     * is the one column-update this key-based scheme can't do in place.
-     */
-    public FileAsset moveKey(String fileId, String newKey) {
-        FileAsset file = require(fileId);
-        s3KeyAccessPolicy.validateKey(newKey);
-        s3Service.copyObject(file.getBucket(), file.getPath(), file.getBucket(), newKey);
-        s3Service.deleteFile(file.getBucket(), file.getPath());
-        file.setPath(newKey);
-        return fileAssetRepository.save(file);
-    }
-
     public InputStream download(String fileId) {
         FileAsset file = require(fileId);
         return s3Service.downloadFile(file.getBucket(), file.getPath());

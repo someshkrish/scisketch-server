@@ -6,6 +6,7 @@ import com.scisketch.render.modal.IconCategory;
 import com.scisketch.render.modal.IconSubcategory;
 import com.scisketch.render.repository.FileAssetRepository;
 import com.scisketch.render.repository.IconCategoryRepository;
+import com.scisketch.render.repository.IconRepository;
 import com.scisketch.render.repository.IconSubcategoryRepository;
 import com.scisketch.render.service.IconKeyCodec;
 import org.springframework.http.ResponseEntity;
@@ -43,19 +44,24 @@ public class PublicIconController {
     private final FileAssetRepository fileAssetRepository;
     private final IconCategoryRepository iconCategoryRepository;
     private final IconSubcategoryRepository iconSubcategoryRepository;
+    private final IconRepository iconRepository;
 
     public PublicIconController(FileAssetRepository fileAssetRepository,
             IconCategoryRepository iconCategoryRepository,
-            IconSubcategoryRepository iconSubcategoryRepository) {
+            IconSubcategoryRepository iconSubcategoryRepository,
+            IconRepository iconRepository) {
         this.fileAssetRepository = fileAssetRepository;
         this.iconCategoryRepository = iconCategoryRepository;
         this.iconSubcategoryRepository = iconSubcategoryRepository;
+        this.iconRepository = iconRepository;
     }
 
     @GetMapping("/published")
     public ResponseEntity<?> listPublished() {
         List<FileAsset> icons = fileAssetRepository.findByCategoryOrderByCreatedAtDesc(FileCategory.ICON);
-        return ResponseEntity.ok(icons.stream().map(IconKeyCodec::toDto).toList());
+        return ResponseEntity.ok(icons.stream()
+                .map(file -> IconKeyCodec.toDto(file, iconRepository.findByFile_Id(file.getId()).orElse(null)))
+                .toList());
     }
 
     @GetMapping("/taxonomy")
