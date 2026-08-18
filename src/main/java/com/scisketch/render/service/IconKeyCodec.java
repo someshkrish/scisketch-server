@@ -2,8 +2,10 @@ package com.scisketch.render.service;
 
 import com.scisketch.render.modal.FileAsset;
 import com.scisketch.render.modal.Icon;
+import com.scisketch.render.modal.IconTag;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -99,6 +101,18 @@ public final class IconKeyCodec {
         dto.put("contentType", file.getContentType() != null ? file.getContentType() : "");
         dto.put("sizeMb", file.getSizeMb());
         dto.put("createdAt", file.getCreatedAt().toString());
+        return dto;
+    }
+
+    /** Phase 11c — an icon's secondary category/subcategory tags, in the shape the client expects. */
+    public static List<Map<String, Object>> tagsDto(List<IconTag> tags) {
+        return tags.stream().map(IconKeyCodec::tagDto).toList();
+    }
+
+    private static Map<String, Object> tagDto(IconTag tag) {
+        Map<String, Object> dto = new LinkedHashMap<>();
+        dto.put("category", tag.getCategorySlug());
+        dto.put("subcategory", tag.getSubcategorySlug());
         return dto;
     }
 

@@ -3,11 +3,13 @@ package com.scisketch.render.controller.v1;
 import com.scisketch.render.modal.FileAsset;
 import com.scisketch.render.modal.FileCategory;
 import com.scisketch.render.modal.Icon;
+import com.scisketch.render.modal.IconTag;
 import com.scisketch.render.modal.Users;
 import com.scisketch.render.repository.FileAssetRepository;
 import com.scisketch.render.repository.IconCategoryRepository;
 import com.scisketch.render.repository.IconRepository;
 import com.scisketch.render.repository.IconSubcategoryRepository;
+import com.scisketch.render.repository.IconTagRepository;
 import com.scisketch.render.repository.UsersRepository;
 import com.scisketch.render.service.FileService;
 import com.scisketch.render.service.IconKeyCodec;
@@ -15,6 +17,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -64,18 +67,20 @@ public class AdminIconController {
     private final FileAssetRepository fileAssetRepository;
     private final UsersRepository usersRepository;
     private final IconRepository iconRepository;
+    private final IconTagRepository iconTagRepository;
     private final IconCategoryRepository iconCategoryRepository;
     private final IconSubcategoryRepository iconSubcategoryRepository;
     private final String defaultBucket;
 
     public AdminIconController(FileService fileService, FileAssetRepository fileAssetRepository,
-            UsersRepository usersRepository, IconRepository iconRepository,
+            UsersRepository usersRepository, IconRepository iconRepository, IconTagRepository iconTagRepository,
             IconCategoryRepository iconCategoryRepository, IconSubcategoryRepository iconSubcategoryRepository,
             @Value("${s3.bucket:protein-assets}") String defaultBucket) {
         this.fileService = fileService;
         this.fileAssetRepository = fileAssetRepository;
         this.usersRepository = usersRepository;
         this.iconRepository = iconRepository;
+        this.iconTagRepository = iconTagRepository;
         this.iconCategoryRepository = iconCategoryRepository;
         this.iconSubcategoryRepository = iconSubcategoryRepository;
         this.defaultBucket = defaultBucket;
@@ -83,16 +88,19 @@ public class AdminIconController {
 
     // Accepts either a raw SVG file or the Phase 9f JSON artifact
     // (buildIconArtifact) — both arrive as an opaque multipart part, so no
-    // format branching is needed on the server. subcategory/variant are
-    // optional at this API level: the client doesn't send subcategory yet
-    // (11c wires that up), and not every icon has a variant.
+    // format branching is needed on the server. subcategory/variant/tags
+    // are optional at this API level: not every icon has a variant or a
+    // secondary category. Each `tags` entry is "category" or
+    // "category:subcategory" (Phase 11c) — one repeated form field per
+    // tag, not a JSON body, since this is a multipart request.
     @PostMapping
     public ResponseEntity<?> upload(@AuthenticationPrincipal String userId,
             @RequestParam("file") MultipartFile file,
             @RequestParam("name") String name,
             @RequestParam("category") String category,
             @RequestParam(value = "subcategory", required = false) String subcategory,
-            @RequestParam(value = "variant", required = false) String variant) {
+            @RequestParam(value = "variant", required = false) String variant,
+            @RequestParam(value = "tags", required = false) List<String> tags) {
         try {
             Users admin = usersRepository.findById(userId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
@@ -101,6 +109,7 @@ public class AdminIconController {
             String categorySlug = requireCategory(category);
             String subcategorySlug = requireSubcategoryIfPresent(categorySlug, subcategory);
             String variantSlug = IconKeyCodec.slugify(variant);
+            List<String[]> parsedTags = parseTags(tags);
 
             String extension = IconKeyCodec.extensionOf(file.getOriginalFilename(), file.getContentType());
             String key = IconKeyCodec.buildOpaqueKey(extension);
@@ -125,8 +134,9 @@ public class AdminIconController {
             icon.setVariant(variantSlug);
             icon.setCanonicalName(IconKeyCodec.buildCanonicalName(categorySlug, assetSlug, variantSlug));
             icon = iconRepository.save(icon);
+            List<IconTag> savedTags = saveTags(icon, parsedTags);
 
-            return ResponseEntity.ok(toDto(icon));
+            return ResponseEntity.ok(toDto(icon, savedTags));
         } catch (ResponseStatusException e) {
             return ResponseEntity.status(e.getStatusCode())
                     .body(Map.of("error", e.getReason() != null ? e.getReason() : "Upload failed"));
@@ -164,12 +174,23 @@ public class AdminIconController {
     // Only icons with an Icon row (11b onward) can be renamed this way; a
     // legacy key-encoded icon has none yet — republishing supersedes it
     // rather than renaming in place, which is out of scope here.
+    // Phase 11c — `tags` is a full replace, same as every other field here:
+    // the form always submits its complete current state, so a missing/
+    // empty `tags` list means "no secondary tags," not "leave unchanged."
+    // @Transactional is required here (not just style): deleteByIcon_Id is
+    // a derived delete query, executed via EntityManager.remove() per row,
+    // which throws TransactionRequiredException without an active
+    // transaction around it — unlike save()/findById(), which each get
+    // their own transaction for free from Spring Data's CrudRepository
+    // proxy.
+    @Transactional
     @PatchMapping("/{fileId}")
     public ResponseEntity<?> rename(@PathVariable String fileId,
             @RequestParam("name") String name,
             @RequestParam("category") String category,
             @RequestParam(value = "subcategory", required = false) String subcategory,
-            @RequestParam(value = "variant", required = false) String variant) {
+            @RequestParam(value = "variant", required = false) String variant,
+            @RequestParam(value = "tags", required = false) List<String> tags) {
         try {
             Icon icon = iconRepository.findByFile_Id(fileId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Icon not found"));
@@ -178,6 +199,7 @@ public class AdminIconController {
             String categorySlug = requireCategory(category);
             String subcategorySlug = requireSubcategoryIfPresent(categorySlug, subcategory);
             String variantSlug = IconKeyCodec.slugify(variant);
+            List<String[]> parsedTags = parseTags(tags);
 
             icon.setAssetSlug(assetSlug);
             icon.setCategorySlug(categorySlug);
@@ -186,7 +208,10 @@ public class AdminIconController {
             icon.setCanonicalName(IconKeyCodec.buildCanonicalName(categorySlug, assetSlug, variantSlug));
             icon = iconRepository.save(icon);
 
-            return ResponseEntity.ok(toDto(icon));
+            iconTagRepository.deleteByIcon_Id(icon.getId());
+            List<IconTag> savedTags = saveTags(icon, parsedTags);
+
+            return ResponseEntity.ok(toDto(icon, savedTags));
         } catch (ResponseStatusException e) {
             return ResponseEntity.status(e.getStatusCode())
                     .body(Map.of("error", e.getReason() != null ? e.getReason() : "Rename failed"));
@@ -205,11 +230,49 @@ public class AdminIconController {
     }
 
     private Map<String, Object> toDtoForFile(FileAsset file) {
-        return IconKeyCodec.toDto(file, iconRepository.findByFile_Id(file.getId()).orElse(null));
+        Icon icon = iconRepository.findByFile_Id(file.getId()).orElse(null);
+        Map<String, Object> dto = IconKeyCodec.toDto(file, icon);
+        dto.put("tags", icon == null ? List.of()
+                : IconKeyCodec.tagsDto(iconTagRepository.findByIcon_Id(icon.getId())));
+        return dto;
     }
 
-    private static Map<String, Object> toDto(Icon icon) {
-        return IconKeyCodec.toDto(icon.getFile(), icon);
+    private Map<String, Object> toDto(Icon icon, List<IconTag> tags) {
+        Map<String, Object> dto = IconKeyCodec.toDto(icon.getFile(), icon);
+        dto.put("tags", IconKeyCodec.tagsDto(tags));
+        return dto;
+    }
+
+    /**
+     * Each raw entry is "category" or "category:subcategory" — validated the
+     * same way the primary category/subcategory are, so a bad secondary tag
+     * 400s cleanly instead of hitting the FK constraint.
+     */
+    private List<String[]> parseTags(List<String> raw) {
+        if (raw == null) {
+            return List.of();
+        }
+        return raw.stream()
+                .filter(entry -> entry != null && !entry.isBlank())
+                .map(entry -> {
+                    int colon = entry.indexOf(':');
+                    String rawCategory = colon >= 0 ? entry.substring(0, colon) : entry;
+                    String rawSubcategory = colon >= 0 ? entry.substring(colon + 1) : null;
+                    String categorySlug = requireCategory(rawCategory);
+                    String subcategorySlug = requireSubcategoryIfPresent(categorySlug, rawSubcategory);
+                    return new String[] { categorySlug, subcategorySlug };
+                })
+                .toList();
+    }
+
+    private List<IconTag> saveTags(Icon icon, List<String[]> parsedTags) {
+        return parsedTags.stream().map(pair -> {
+            IconTag tag = new IconTag();
+            tag.setIcon(icon);
+            tag.setCategorySlug(pair[0]);
+            tag.setSubcategorySlug(pair[1]);
+            return iconTagRepository.save(tag);
+        }).toList();
     }
 
     /** Throws 400 on a blank/unusable name rather than silently truncating to nothing. */
