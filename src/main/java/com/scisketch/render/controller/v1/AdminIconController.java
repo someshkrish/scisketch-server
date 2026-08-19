@@ -3,16 +3,19 @@ package com.scisketch.render.controller.v1;
 import com.scisketch.render.modal.FileAsset;
 import com.scisketch.render.modal.FileCategory;
 import com.scisketch.render.modal.Icon;
+import com.scisketch.render.modal.IconPart;
 import com.scisketch.render.modal.IconTag;
 import com.scisketch.render.modal.Users;
 import com.scisketch.render.repository.FileAssetRepository;
 import com.scisketch.render.repository.IconCategoryRepository;
+import com.scisketch.render.repository.IconPartRepository;
 import com.scisketch.render.repository.IconRepository;
 import com.scisketch.render.repository.IconSubcategoryRepository;
 import com.scisketch.render.repository.IconTagRepository;
 import com.scisketch.render.repository.UsersRepository;
 import com.scisketch.render.service.FileService;
 import com.scisketch.render.service.IconKeyCodec;
+import com.scisketch.render.service.IconPartIndexer;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -68,12 +71,15 @@ public class AdminIconController {
     private final UsersRepository usersRepository;
     private final IconRepository iconRepository;
     private final IconTagRepository iconTagRepository;
+    private final IconPartRepository iconPartRepository;
+    private final IconPartIndexer iconPartIndexer;
     private final IconCategoryRepository iconCategoryRepository;
     private final IconSubcategoryRepository iconSubcategoryRepository;
     private final String defaultBucket;
 
     public AdminIconController(FileService fileService, FileAssetRepository fileAssetRepository,
             UsersRepository usersRepository, IconRepository iconRepository, IconTagRepository iconTagRepository,
+            IconPartRepository iconPartRepository, IconPartIndexer iconPartIndexer,
             IconCategoryRepository iconCategoryRepository, IconSubcategoryRepository iconSubcategoryRepository,
             @Value("${s3.bucket:protein-assets}") String defaultBucket) {
         this.fileService = fileService;
@@ -81,6 +87,8 @@ public class AdminIconController {
         this.usersRepository = usersRepository;
         this.iconRepository = iconRepository;
         this.iconTagRepository = iconTagRepository;
+        this.iconPartRepository = iconPartRepository;
+        this.iconPartIndexer = iconPartIndexer;
         this.iconCategoryRepository = iconCategoryRepository;
         this.iconSubcategoryRepository = iconSubcategoryRepository;
         this.defaultBucket = defaultBucket;
@@ -93,6 +101,9 @@ public class AdminIconController {
     // secondary category. Each `tags` entry is "category" or
     // "category:subcategory" (Phase 11c) — one repeated form field per
     // tag, not a JSON body, since this is a multipart request.
+    // @Transactional (Phase 11g): the part rows saved below need one, same
+    // reasoning as rename()'s own comment.
+    @Transactional
     @PostMapping
     public ResponseEntity<?> upload(@AuthenticationPrincipal String userId,
             @RequestParam("file") MultipartFile file,
@@ -117,6 +128,9 @@ public class AdminIconController {
             Path tempFile = Paths.get(System.getProperty("java.io.tmpdir"))
                     .resolve(UUID.randomUUID() + extension);
             file.transferTo(tempFile.toFile());
+            // Captured before the temp file is deleted below — Phase 11g
+            // indexes parts from these bytes once the Icon row exists.
+            byte[] artifactBytes = Files.readAllBytes(tempFile);
 
             FileAsset uploaded;
             try {
@@ -135,8 +149,9 @@ public class AdminIconController {
             icon.setCanonicalName(IconKeyCodec.buildCanonicalName(categorySlug, assetSlug, variantSlug));
             icon = iconRepository.save(icon);
             List<IconTag> savedTags = saveTags(icon, parsedTags);
+            List<IconPart> savedParts = indexAndSaveParts(icon, artifactBytes);
 
-            return ResponseEntity.ok(toDto(icon, savedTags));
+            return ResponseEntity.ok(toDto(icon, savedTags, savedParts));
         } catch (ResponseStatusException e) {
             return ResponseEntity.status(e.getStatusCode())
                     .body(Map.of("error", e.getReason() != null ? e.getReason() : "Upload failed"));
@@ -154,11 +169,24 @@ public class AdminIconController {
     // Replaces the bytes behind an already-published icon (e.g. republishing
     // an edited version from the admin editor) — same fileId, same key, so
     // no second `files` row.
+    // Phase 11g — the invariant fix: option C only works if republish
+    // re-indexes parts. Before this, PUT never touched icon_parts at all,
+    // so every derived row silently went stale on republish — option C's
+    // "cannot drift from the artwork" promise didn't actually hold. A
+    // legacy icon with no Icon row is a no-op here, not a 404: replace()
+    // must keep working for it, as it did before this phase.
+    @Transactional
     @PutMapping("/{fileId}")
     public ResponseEntity<?> replace(@PathVariable String fileId, @RequestParam("file") MultipartFile file) {
         try {
             byte[] bytes = file.getBytes();
             FileAsset updated = fileService.update(fileId, bytes, file.getContentType());
+
+            iconRepository.findByFile_Id(fileId).ifPresent(icon -> {
+                iconPartRepository.deleteByIcon_Id(icon.getId());
+                indexAndSaveParts(icon, bytes);
+            });
+
             return ResponseEntity.ok(toDtoForFile(updated));
         } catch (ResponseStatusException e) {
             return ResponseEntity.status(e.getStatusCode())
@@ -210,8 +238,12 @@ public class AdminIconController {
 
             iconTagRepository.deleteByIcon_Id(icon.getId());
             List<IconTag> savedTags = saveTags(icon, parsedTags);
+            // No icon_parts write here -- the bytes didn't change, so the
+            // part set didn't change; only canonical names would, and
+            // those are computed in the DTO below, never stored.
+            List<IconPart> parts = iconPartRepository.findByIcon_IdOrderBySortOrderAsc(icon.getId());
 
-            return ResponseEntity.ok(toDto(icon, savedTags));
+            return ResponseEntity.ok(toDto(icon, savedTags, parts));
         } catch (ResponseStatusException e) {
             return ResponseEntity.status(e.getStatusCode())
                     .body(Map.of("error", e.getReason() != null ? e.getReason() : "Rename failed"));
@@ -232,11 +264,35 @@ public class AdminIconController {
     private Map<String, Object> toDtoForFile(FileAsset file) {
         Icon icon = iconRepository.findByFile_Id(file.getId()).orElse(null);
         List<IconTag> tags = icon == null ? List.of() : iconTagRepository.findByIcon_Id(icon.getId());
-        return IconKeyCodec.toDto(file, icon, tags);
+        List<IconPart> parts = icon == null ? List.of() : iconPartRepository.findByIcon_IdOrderBySortOrderAsc(icon.getId());
+        return IconKeyCodec.toDto(file, icon, tags, parts);
     }
 
-    private static Map<String, Object> toDto(Icon icon, List<IconTag> tags) {
-        return IconKeyCodec.toDto(icon.getFile(), icon, tags);
+    private static Map<String, Object> toDto(Icon icon, List<IconTag> tags, List<IconPart> parts) {
+        return IconKeyCodec.toDto(icon.getFile(), icon, tags, parts);
+    }
+
+    /**
+     * Parses parts from an icon's just-written bytes and saves them. Never
+     * lets an indexing failure fail the publish itself — the indexer
+     * already never throws (see its own class doc), but this is the one
+     * place both hook points funnel through, so any future change to that
+     * contract still can't take the publish down with it.
+     */
+    private List<IconPart> indexAndSaveParts(Icon icon, byte[] bytes) {
+        try {
+            return iconPartIndexer.parse(bytes).stream().map(parsed -> {
+                IconPart part = new IconPart();
+                part.setIcon(icon);
+                part.setNodeId(parsed.nodeId());
+                part.setPartSlug(parsed.slug());
+                part.setPartName(parsed.name());
+                part.setSortOrder(parsed.sortOrder());
+                return iconPartRepository.save(part);
+            }).toList();
+        } catch (Exception e) {
+            return List.of();
+        }
     }
 
     /**

@@ -2,6 +2,7 @@ package com.scisketch.render.service;
 
 import com.scisketch.render.modal.FileAsset;
 import com.scisketch.render.modal.Icon;
+import com.scisketch.render.modal.IconPart;
 import com.scisketch.render.modal.IconTag;
 
 import java.util.LinkedHashMap;
@@ -39,10 +40,22 @@ public final class IconKeyCodec {
         return "icons/" + UUID.randomUUID() + extension;
     }
 
-    /** {@code category.asset[.final[.variant]]} — "final" is hardcoded until Phase 11f/11g's parts model exists to produce genuine "layer" assets. */
+    /** {@code category.asset.final[.variant]} — the whole, assembled icon. See {@link #buildPartCanonicalName} for a part's {@code layer}-typed name. */
     public static String buildCanonicalName(String categorySlug, String assetSlug, String variant) {
         String base = categorySlug + "." + assetSlug + ".final";
         return (variant == null || variant.isBlank()) ? base : base + "." + variant;
+    }
+
+    /**
+     * {@code category.asset.layer.part} — a part's canonical name (Phase
+     * 11g). No variant segment: §3.1's index 3 is a *component* when the
+     * type is {@code layer}, not a variant (documented defect 3, the same
+     * rule 11d's filename parser already follows). Computed here rather
+     * than stored on {@code icon_parts}, so a {@code PATCH} that
+     * recategorises the parent can't leave a part's name stale.
+     */
+    public static String buildPartCanonicalName(String categorySlug, String assetSlug, String partSlug) {
+        return categorySlug + "." + assetSlug + ".layer." + partSlug;
     }
 
     private static final Pattern UUID_PREFIX = Pattern.compile(
@@ -117,6 +130,18 @@ public final class IconKeyCodec {
         return dto;
     }
 
+    /**
+     * Phase 11g — same as the three-arg {@link #toDto(FileAsset, Icon, List)}
+     * but also attaches the icon's indexed parts, following the same
+     * overload-delegation pattern 11e set for tags rather than hand-rolling
+     * a fourth copy of `dto.put(...)` in each controller.
+     */
+    public static Map<String, Object> toDto(FileAsset file, Icon icon, List<IconTag> tags, List<IconPart> parts) {
+        Map<String, Object> dto = toDto(file, icon, tags);
+        dto.put("parts", icon == null ? List.of() : partsDto(icon, parts));
+        return dto;
+    }
+
     /** Phase 11c — an icon's secondary category/subcategory tags, in the shape the client expects. */
     public static List<Map<String, Object>> tagsDto(List<IconTag> tags) {
         return tags.stream().map(IconKeyCodec::tagDto).toList();
@@ -126,6 +151,21 @@ public final class IconKeyCodec {
         Map<String, Object> dto = new LinkedHashMap<>();
         dto.put("category", tag.getCategorySlug());
         dto.put("subcategory", tag.getSubcategorySlug());
+        return dto;
+    }
+
+    /** Phase 11g — an icon's indexed parts, in the shape the client expects. */
+    public static List<Map<String, Object>> partsDto(Icon icon, List<IconPart> parts) {
+        return parts.stream().map(part -> partDto(icon, part)).toList();
+    }
+
+    private static Map<String, Object> partDto(Icon icon, IconPart part) {
+        Map<String, Object> dto = new LinkedHashMap<>();
+        dto.put("nodeId", part.getNodeId());
+        dto.put("name", part.getPartName());
+        dto.put("slug", part.getPartSlug());
+        dto.put("canonicalName",
+                buildPartCanonicalName(icon.getCategorySlug(), icon.getAssetSlug(), part.getPartSlug()));
         return dto;
     }
 

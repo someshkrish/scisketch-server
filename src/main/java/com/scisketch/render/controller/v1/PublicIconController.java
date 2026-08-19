@@ -4,10 +4,12 @@ import com.scisketch.render.modal.FileAsset;
 import com.scisketch.render.modal.FileCategory;
 import com.scisketch.render.modal.Icon;
 import com.scisketch.render.modal.IconCategory;
+import com.scisketch.render.modal.IconPart;
 import com.scisketch.render.modal.IconSubcategory;
 import com.scisketch.render.modal.IconTag;
 import com.scisketch.render.repository.FileAssetRepository;
 import com.scisketch.render.repository.IconCategoryRepository;
+import com.scisketch.render.repository.IconPartRepository;
 import com.scisketch.render.repository.IconRepository;
 import com.scisketch.render.repository.IconSubcategoryRepository;
 import com.scisketch.render.repository.IconTagRepository;
@@ -43,6 +45,11 @@ import java.util.stream.Collectors;
  * <p>Phase 11e -- /published now includes each icon's secondary tags, so
  * the icon panel can implement §4's OR-matching (an icon appears under its
  * primary category and every secondary tag's category).</p>
+ *
+ * <p>Phase 11g -- /published now also includes each icon's indexed parts,
+ * so the icon panel can surface them as separately searchable/placeable
+ * items (11f marks them, this controller's admin counterpart indexes them
+ * at publish time).</p>
  */
 @RestController
 @RequestMapping("/icons/v1")
@@ -53,17 +60,20 @@ public class PublicIconController {
     private final IconSubcategoryRepository iconSubcategoryRepository;
     private final IconRepository iconRepository;
     private final IconTagRepository iconTagRepository;
+    private final IconPartRepository iconPartRepository;
 
     public PublicIconController(FileAssetRepository fileAssetRepository,
             IconCategoryRepository iconCategoryRepository,
             IconSubcategoryRepository iconSubcategoryRepository,
             IconRepository iconRepository,
-            IconTagRepository iconTagRepository) {
+            IconTagRepository iconTagRepository,
+            IconPartRepository iconPartRepository) {
         this.fileAssetRepository = fileAssetRepository;
         this.iconCategoryRepository = iconCategoryRepository;
         this.iconSubcategoryRepository = iconSubcategoryRepository;
         this.iconRepository = iconRepository;
         this.iconTagRepository = iconTagRepository;
+        this.iconPartRepository = iconPartRepository;
     }
 
     @GetMapping("/published")
@@ -75,7 +85,8 @@ public class PublicIconController {
     private Map<String, Object> toDtoForFile(FileAsset file) {
         Icon icon = iconRepository.findByFile_Id(file.getId()).orElse(null);
         List<IconTag> tags = icon == null ? List.of() : iconTagRepository.findByIcon_Id(icon.getId());
-        return IconKeyCodec.toDto(file, icon, tags);
+        List<IconPart> parts = icon == null ? List.of() : iconPartRepository.findByIcon_IdOrderBySortOrderAsc(icon.getId());
+        return IconKeyCodec.toDto(file, icon, tags, parts);
     }
 
     @GetMapping("/taxonomy")
