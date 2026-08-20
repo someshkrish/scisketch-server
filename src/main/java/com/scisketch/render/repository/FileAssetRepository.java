@@ -23,4 +23,6 @@ public interface FileAssetRepository extends JpaRepository<FileAsset, String> {
             @Param("excludedCategories") List<FileCategory> excludedCategories);
 
     List<FileAsset> findByCategoryOrderByCreatedAtDesc(FileCategory category);
+
+    List<FileAsset> findByUser_IdAndCategoryOrderByCreatedAtDesc(String userId, FileCategory category);
 }

@@ -3,6 +3,7 @@ package com.scisketch.render.controller;
 import com.scisketch.render.modal.FileAsset;
 import com.scisketch.render.modal.FileCategory;
 import com.scisketch.render.modal.Users;
+import com.scisketch.render.repository.FileAssetRepository;
 import com.scisketch.render.repository.UsersRepository;
 import com.scisketch.render.service.FileService;
 import org.springframework.core.io.InputStreamResource;
@@ -19,6 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.io.InputStream;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -27,13 +29,16 @@ public class S3Controller {
 
     private final FileService fileService;
     private final UsersRepository usersRepository;
+    private final FileAssetRepository fileAssetRepository;
     private final String defaultBucket;
 
     public S3Controller(FileService fileService,
                         UsersRepository usersRepository,
+                        FileAssetRepository fileAssetRepository,
                         @Value("${s3.bucket:protein-assets}") String defaultBucket) {
         this.fileService = fileService;
         this.usersRepository = usersRepository;
+        this.fileAssetRepository = fileAssetRepository;
         this.defaultBucket = defaultBucket;
     }
 
@@ -68,6 +73,23 @@ public class S3Controller {
         }
     }
 
+    // Lists the caller's own uploaded images, most recent first — lets the
+    // Uploads panel offer reuse instead of forcing a fresh upload every time.
+    @GetMapping("/uploads")
+    public ResponseEntity<?> listUploads(@AuthenticationPrincipal String userId) {
+        List<FileAsset> files = fileAssetRepository
+                .findByUser_IdAndCategoryOrderByCreatedAtDesc(userId, FileCategory.UPLOAD);
+        List<java.util.Map<String, Object>> dtos = files.stream()
+                .map(f -> java.util.Map.<String, Object>of(
+                        "fileId", f.getId(),
+                        "name", displayFilename(f.getPath()),
+                        "contentType", f.getContentType() == null ? "" : f.getContentType(),
+                        "sizeMb", f.getSizeMb() == null ? 0 : f.getSizeMb(),
+                        "createdAt", f.getCreatedAt() == null ? "" : f.getCreatedAt().toString()))
+                .toList();
+        return ResponseEntity.ok(dtos);
+    }
+
     // Download endpoint — resolves a fileId to its stored object, checking ownership.
     @GetMapping("/download/{fileId}")
     public ResponseEntity<InputStreamResource> download(@AuthenticationPrincipal String userId,
@@ -90,6 +112,17 @@ public class S3Controller {
         } catch (Exception e) {
             return ResponseEntity.internalServerError().build();
         }
+    }
+
+    /** Recovers a human-readable name from an "uploads/{userId}/{uuid}_{safeName}" key. */
+    private static String displayFilename(String path) {
+        if (path == null) return "upload";
+        String base = path.substring(path.lastIndexOf('/') + 1);
+        int underscoreAfterUuid = base.indexOf('_');
+        if (underscoreAfterUuid == 36 && base.length() > 37) {
+            return base.substring(37);
+        }
+        return base;
     }
 
     /** Strips any directory component and unsafe characters from a client-supplied filename. */
