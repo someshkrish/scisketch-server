@@ -148,6 +148,10 @@ public class ExportService {
                 options.put("dpi", dpi);
                 options.put("colorSpace", colorSpace);
                 options.put("imgFormat", imgFormat);
+                // Phase 4d -- decided HERE from the entitlement and sent over the
+                // internal-token hop. Never read from the client's own options
+                // map: a caller who could set this could unmark their own export.
+                options.put("watermark", entitlement.watermarkExports());
                 if (pdfQuality != null) {
                     options.put("pdfQuality", pdfQuality);
                 }
