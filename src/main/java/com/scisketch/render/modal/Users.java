@@ -7,6 +7,8 @@ import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.PrePersist;
@@ -44,6 +46,13 @@ public class Users {
     @Enumerated(EnumType.STRING)
     @Column(name = "role", nullable = false, length = 20)
     private UserRole role = UserRole.USER;
+
+    // Phase 4a -- nullable on purpose: an unassigned account resolves through
+    // `entitlements.default-plan` in EntitlementService rather than carrying a
+    // row, so the whole install's default can be flipped by one property.
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "plan_code")
+    private Plan plan;
 
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
@@ -146,6 +155,14 @@ public class Users {
 
     public void setRole(UserRole role) {
         this.role = role;
+    }
+
+    public Plan getPlan() {
+        return plan;
+    }
+
+    public void setPlan(Plan plan) {
+        this.plan = plan;
     }
 
     public LocalDateTime getCreatedAt() {

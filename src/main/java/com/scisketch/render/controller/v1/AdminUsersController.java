@@ -1,7 +1,9 @@
 package com.scisketch.render.controller.v1;
 
+import com.scisketch.render.modal.Plan;
 import com.scisketch.render.modal.UserRole;
 import com.scisketch.render.modal.Users;
+import com.scisketch.render.repository.PlanRepository;
 import com.scisketch.render.repository.UsersRepository;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
@@ -27,9 +29,11 @@ import java.util.Map;
 public class AdminUsersController {
 
     private final UsersRepository usersRepository;
+    private final PlanRepository planRepository;
 
-    public AdminUsersController(UsersRepository usersRepository) {
+    public AdminUsersController(UsersRepository usersRepository, PlanRepository planRepository) {
         this.usersRepository = usersRepository;
+        this.planRepository = planRepository;
     }
 
     @GetMapping
@@ -37,6 +41,50 @@ public class AdminUsersController {
         List<Users> all = usersRepository.findAll(Sort.by(Sort.Direction.DESC, "createdAt"));
         List<Map<String, Object>> dtos = all.stream().map(AdminUsersController::toDto).toList();
         return ResponseEntity.ok(dtos);
+    }
+
+    /** Phase 4a — the assignable plan list, so the admin UI doesn't hardcode plan codes. */
+    @GetMapping("/plans")
+    public ResponseEntity<?> listPlans() {
+        List<Map<String, Object>> dtos = planRepository.findAllByOrderBySortOrderAsc().stream()
+                .map(p -> Map.<String, Object>of(
+                        "code", p.getCode(),
+                        "name", p.getName(),
+                        "maxExportDpi", p.getMaxExportDpi(),
+                        "watermarkExports", p.isWatermarkExports()))
+                .toList();
+        return ResponseEntity.ok(dtos);
+    }
+
+    /**
+     * Phase 4a — assigns a plan to an already-signed-up account. There is no
+     * billing, so this is the only way an account becomes anything but the
+     * configured default; same bootstrap shape as 5b's role management, on
+     * the same page. Passing a null/blank plan clears the assignment, which
+     * returns the account to whatever `entitlements.default-plan` says.
+     */
+    @PatchMapping("/{id}/plan")
+    @Transactional
+    public ResponseEntity<?> updatePlan(@PathVariable String id, @RequestBody PlanRequest request) {
+        try {
+            Users target = usersRepository.findById(id)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+
+            String code = request.getPlanCode();
+            if (code == null || code.isBlank()) {
+                target.setPlan(null);
+            } else {
+                Plan plan = planRepository.findById(code.trim().toUpperCase())
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown plan"));
+                target.setPlan(plan);
+            }
+
+            target = usersRepository.save(target);
+            return ResponseEntity.ok(toDto(target));
+        } catch (ResponseStatusException e) {
+            return ResponseEntity.status(e.getStatusCode())
+                    .body(Map.of("error", e.getReason() != null ? e.getReason() : "Request failed"));
+        }
     }
 
     /**
@@ -94,6 +142,10 @@ public class AdminUsersController {
         dto.put("email", u.getEmail());
         dto.put("displayName", u.getDisplayName());
         dto.put("role", u.getRole().name());
+        // Phase 4a -- null means "no explicit assignment", which resolves through
+        // entitlements.default-plan. The UI must show that as its own state, not
+        // silently render it as whatever the default happens to be right now.
+        dto.put("planCode", u.getPlan() != null ? u.getPlan().getCode() : null);
         dto.put("createdAt", u.getCreatedAt() != null ? u.getCreatedAt().toString() : null);
         dto.put("lastLoginAt", u.getLastLoginAt() != null ? u.getLastLoginAt().toString() : null);
         return dto;
@@ -104,5 +156,12 @@ public class AdminUsersController {
 
         public String getRole() { return role; }
         public void setRole(String role) { this.role = role; }
+    }
+
+    public static class PlanRequest {
+        private String planCode;
+
+        public String getPlanCode() { return planCode; }
+        public void setPlanCode(String planCode) { this.planCode = planCode; }
     }
 }
