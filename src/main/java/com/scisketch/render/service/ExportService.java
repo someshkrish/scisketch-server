@@ -38,6 +38,7 @@ public class ExportService {
     private final ExportJobRepository exportJobRepository;
     private final FileService fileService;
     private final FileAssetRepository fileAssetRepository;
+    private final EntitlementService entitlementService;
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
 
@@ -62,10 +63,12 @@ public class ExportService {
     public ExportService(ExportJobRepository exportJobRepository,
                          FileService fileService,
                          FileAssetRepository fileAssetRepository,
+                         EntitlementService entitlementService,
                          RestTemplate restTemplate) {
         this.exportJobRepository = exportJobRepository;
         this.fileService = fileService;
         this.fileAssetRepository = fileAssetRepository;
+        this.entitlementService = entitlementService;
         this.restTemplate = restTemplate;
         this.objectMapper = new ObjectMapper();
     }
@@ -108,9 +111,25 @@ public class ExportService {
                 payload.put("format", format);
                 payload.put("slideIds", slideIds);
                 
-                // Extract and persist export options
-                int dpi = exportOptions != null && exportOptions.get("dpi") instanceof Number
+                // Extract and persist export options.
+                //
+                // Phase 4c -- the caller's entitlement sets the ceiling, and it is
+                // resolved HERE rather than trusted from anywhere upstream: the
+                // requested dpi arrives straight off the client's request body
+                // (ExportController hands `options` through untouched), so it is
+                // attacker-controlled input, not a hint. Clamped rather than
+                // rejected -- see the reasoning recorded in `## Decisions made`.
+                // Note node-microservice's own Zod max(600) still sits underneath
+                // this as the safety ceiling; this check is above it, not a
+                // replacement for it.
+                Entitlement entitlement = entitlementService.resolve(user);
+                int requestedDpi = exportOptions != null && exportOptions.get("dpi") instanceof Number
                         ? ((Number) exportOptions.get("dpi")).intValue() : 150;
+                int dpi = entitlement.clampDpi(requestedDpi);
+                if (dpi != requestedDpi) {
+                    LOGGER.info("Export job " + job.getId() + ": clamped requested dpi " + requestedDpi
+                            + " to " + dpi + " for plan " + entitlement.planCode());
+                }
                 String colorSpace = exportOptions != null ? (String) exportOptions.getOrDefault("colorSpace", "RGB (Screen)") : "RGB (Screen)";
                 String imgFormat = exportOptions != null ? (String) exportOptions.getOrDefault("imgFormat", "PNG") : "PNG";
 
