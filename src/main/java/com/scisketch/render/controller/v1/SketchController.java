@@ -12,6 +12,7 @@ import com.scisketch.render.repository.GraphRepository;
 import com.scisketch.render.modal.Folder;
 import com.scisketch.render.repository.ExportJobRepository;
 import com.scisketch.render.repository.FolderRepository;
+import com.scisketch.render.repository.PublishedSketchRepository;
 import com.scisketch.render.repository.SketchMetaRepository;
 import com.scisketch.render.service.FileService;
 import com.scisketch.render.service.ThumbnailRenderService;
@@ -19,9 +20,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
@@ -52,6 +55,7 @@ public class SketchController {
     private final FolderRepository folderRepository;
     private final GraphRepository graphRepository;
     private final SketchMetaRepository sketchMetaRepository;
+    private final PublishedSketchRepository publishedSketchRepository;
     private final FileService fileService;
     private final ThumbnailRenderService thumbnailRenderService;
     private final String bucket;
@@ -63,6 +67,7 @@ public class SketchController {
                             FolderRepository folderRepository,
                             GraphRepository graphRepository,
                             SketchMetaRepository sketchMetaRepository,
+                            PublishedSketchRepository publishedSketchRepository,
                             FileService fileService,
                             ThumbnailRenderService thumbnailRenderService,
                             @Value("${s3.bucket:protein-assets}") String bucket) {
@@ -72,6 +77,7 @@ public class SketchController {
         this.folderRepository = folderRepository;
         this.graphRepository = graphRepository;
         this.sketchMetaRepository = sketchMetaRepository;
+        this.publishedSketchRepository = publishedSketchRepository;
         this.fileService = fileService;
         this.thumbnailRenderService = thumbnailRenderService;
         this.bucket = bucket;
@@ -329,7 +335,22 @@ public class SketchController {
         }
     }
 
+    /**
+     * Deletion order matters and is the whole point of this method's shape.
+     *
+     * Four tables reference a sketch (export_jobs, sketch_meta, published_sketches,
+     * user_published_sketches_mapping) and the sketch itself references two file rows
+     * (file_id, thumbnail_file_id). The previous implementation deleted the files
+     * *first*, while sketches still pointed at them, so every delete failed on
+     * constraint fk8cx3yrqwe4ux0pvxw1mod2e58 and the caller got a 500. It also never
+     * cleared sketch_meta, which would have been the next failure once the first was
+     * fixed.
+     *
+     * Correct order: rows that reference the sketch, then the sketch (which is what
+     * releases the file references), then the files.
+     */
     @DeleteMapping("/{id}")
+    @Transactional
     public ResponseEntity<?> deleteSketch(
             @AuthenticationPrincipal String userId,
             @PathVariable String id) {
@@ -337,15 +358,31 @@ public class SketchController {
             Users user = resolveUser(userId);
             Sketch sketch = resolveSketch(id, user);
 
-            if (sketch.getFile() != null) {
-                fileService.delete(sketch.getFile().getId());
-            }
-            if (sketch.getThumbnailFile() != null) {
-                fileService.delete(sketch.getThumbnailFile().getId());
+            // A published template is shared content with its own view/download history.
+            // Refuse with something actionable rather than silently destroying it as a
+            // side effect of the author tidying up their own files.
+            if (!publishedSketchRepository.findBySketchId(id).isEmpty()) {
+                return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                        "error", "This sketch is published as a template. Unpublish it first, then delete."));
             }
 
+            // Capture these before the sketch row goes -- afterwards the references are gone.
+            String fileId = sketch.getFile() != null ? sketch.getFile().getId() : null;
+            String thumbnailFileId = sketch.getThumbnailFile() != null ? sketch.getThumbnailFile().getId() : null;
+
+            // 1. Rows pointing at the sketch.
             exportJobRepository.deleteBySketch(sketch);
+            sketchMetaRepository.deleteBySketchId(id);
+
+            // 2. The sketch itself -- this is what releases file_id / thumbnail_file_id.
+            //    flush() so the DELETE actually reaches the database before we touch files;
+            //    without it JPA can still be holding the statement and the FK is live.
             sketchRepository.delete(sketch);
+            sketchRepository.flush();
+
+            // 3. Now the file rows are unreferenced and safe to remove (drops S3 objects too).
+            fileService.delete(fileId);
+            fileService.delete(thumbnailFileId);
 
             return ResponseEntity.ok(Map.of("message", "Sketch deleted successfully", "id", id));
         } catch (ResponseStatusException e) {
