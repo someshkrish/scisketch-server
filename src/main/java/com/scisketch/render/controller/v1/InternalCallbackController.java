@@ -9,10 +9,13 @@ import com.scisketch.render.repository.ExportJobRepository;
 import com.scisketch.render.repository.SketchRepository;
 import com.scisketch.render.repository.PublishedSketchRepository;
 import com.scisketch.render.service.FileService;
+import com.scisketch.render.service.JobStatus;
+import com.scisketch.render.service.RemoteFileResult;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
 import java.util.Map;
@@ -48,69 +51,98 @@ public class InternalCallbackController {
         this.fileService = fileService;
     }
 
+    /**
+     * Every error response in this controller shares this one body shape ({"error": message})
+     * regardless of whether it originated from a manual check here or from a
+     * ResponseStatusException thrown deeper (e.g. RemoteFileResult.require) -- previously the
+     * two callback handlers below each hand-rolled their own error bodies ad hoc.
+     */
+    private static ResponseEntity<?> errorResponse(HttpStatus status, String message) {
+        return ResponseEntity.status(status).body(Map.of("error", message));
+    }
+
+    private static ResponseEntity<?> errorResponse(ResponseStatusException e) {
+        return errorResponse(HttpStatus.valueOf(e.getStatusCode().value()), e.getReason());
+    }
+
     @PostMapping("/exports")
     public ResponseEntity<?> handleExportCallback(
             @RequestHeader(value = "x-internal-callback-token", required = false) String token,
             @RequestBody Map<String, Object> payload) {
-        
+
         if (token == null || !token.equals(callbackToken)) {
             LOGGER.warning("Invalid callback token provided");
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Unauthorized"));
+            return errorResponse(HttpStatus.UNAUTHORIZED, "Unauthorized");
         }
 
         String jobId = (String) payload.get("jobId");
-        String status = (String) payload.get("status");
-        
-        if (jobId == null || status == null) {
-            return ResponseEntity.badRequest().body(Map.of("error", "jobId and status are required"));
+        String rawStatus = (String) payload.get("status");
+
+        if (jobId == null || rawStatus == null) {
+            return errorResponse(HttpStatus.BAD_REQUEST, "jobId and status are required");
         }
 
         Optional<ExportJob> optionalJob = exportJobRepository.findById(jobId);
         if (optionalJob.isEmpty()) {
             LOGGER.warning("Export job not found: " + jobId);
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Job not found"));
+            return errorResponse(HttpStatus.NOT_FOUND, "Job not found");
+        }
+
+        Optional<JobStatus> parsedStatus = JobStatus.fromString(rawStatus);
+        if (parsedStatus.isEmpty()) {
+            LOGGER.warning("Unknown status received: " + rawStatus);
+            return errorResponse(HttpStatus.BAD_REQUEST, "Unknown status");
         }
 
         ExportJob job = optionalJob.get();
-        String upperStatus = status.toUpperCase();
+        JobStatus status = parsedStatus.get();
 
-        if (upperStatus.equals("RUNNING")) {
-            job.setStatus("RUNNING");
-            if (job.getStartedAt() == null) {
-                job.setStartedAt(LocalDateTime.now());
-            }
-        } else if (upperStatus.equals("COMPLETED")) {
-            job.setStatus("COMPLETED");
-            job.setCompletedAt(LocalDateTime.now());
-            
-            // Extract result metadata
-            Object resultObj = payload.get("result");
-            if (resultObj instanceof Map) {
-                Map<?, ?> result = (Map<?, ?>) resultObj;
-                String resultKey = (String) result.get("s3Key");
-                String resultContentType = (String) result.get("contentType");
-                long resultSizeBytes = result.get("sizeBytes") instanceof Number
-                        ? ((Number) result.get("sizeBytes")).longValue() : 0L;
-
-                job.setResultFilename((String) result.get("filename"));
-                job.setContentType(resultContentType);
-                if (resultKey != null && !resultKey.isBlank()) {
-                    job.setResultFile(
-                            fileService.registerExisting(downloadBucket, resultKey, resultSizeBytes, resultContentType,
-                                    job.getUser(), FileCategory.EXPORT));
+        switch (status) {
+            case RUNNING -> {
+                job.setStatus("RUNNING");
+                if (job.getStartedAt() == null) {
+                    job.setStartedAt(LocalDateTime.now());
                 }
             }
-        } else if (upperStatus.equals("FAILED")) {
-            job.setStatus("FAILED");
-            job.setCompletedAt(LocalDateTime.now());
-            job.setErrorMessage((String) payload.get("error"));
-        } else {
-            LOGGER.warning("Unknown status received: " + status);
-            return ResponseEntity.badRequest().body(Map.of("error", "Unknown status"));
+            case COMPLETED -> {
+                // Validate BEFORE marking the job complete: a "completed" report with a
+                // rejected/incomplete result must not leave the job silently marked done with
+                // nothing to show for it (the previous behavior) -- it stays in its prior
+                // state so a corrected retry can still succeed.
+                Object resultObj = payload.get("result");
+                if (!(resultObj instanceof Map<?, ?> result)) {
+                    return errorResponse(HttpStatus.BAD_REQUEST, "result is required when status is COMPLETED");
+                }
+
+                RemoteFileResult file;
+                String filename;
+                try {
+                    file = RemoteFileResult.require(result, "s3Key", "contentType", "sizeBytes", null);
+                    filename = (String) result.get("filename");
+                    if (filename == null || filename.isBlank()) {
+                        throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                                "filename is required when status is COMPLETED");
+                    }
+                } catch (ResponseStatusException e) {
+                    return errorResponse(e);
+                }
+
+                job.setStatus("COMPLETED");
+                job.setCompletedAt(LocalDateTime.now());
+                job.setResultFilename(filename);
+                job.setContentType(file.contentType());
+                job.setResultFile(fileService.registerExisting(downloadBucket, file.key(), file.sizeBytes(),
+                        file.contentType(), job.getUser(), FileCategory.EXPORT));
+            }
+            case FAILED -> {
+                job.setStatus("FAILED");
+                job.setCompletedAt(LocalDateTime.now());
+                job.setErrorMessage((String) payload.get("error"));
+            }
         }
 
         exportJobRepository.save(job);
-        LOGGER.info(String.format("Job %s updated to status %s", jobId, upperStatus));
+        LOGGER.info(String.format("Job %s updated to status %s", jobId, status));
 
         return ResponseEntity.ok(Map.of("success", true));
     }
@@ -119,31 +151,40 @@ public class InternalCallbackController {
     public ResponseEntity<?> handleThumbnailCallback(
             @RequestHeader(value = "x-internal-callback-token", required = false) String token,
             @RequestBody Map<String, Object> payload) {
-        
+
         if (token == null || !token.equals(callbackToken)) {
             LOGGER.warning("Invalid callback token provided for thumbnail");
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Unauthorized"));
+            return errorResponse(HttpStatus.UNAUTHORIZED, "Unauthorized");
         }
 
         String sketchId = (String) payload.get("sketchId");
-        String status = (String) payload.get("status");
-        String thumbnailKey = (String) payload.get("thumbnailKey");
-        Object sizeBytesObj = payload.get("sizeBytes");
-        long sizeBytes = sizeBytesObj instanceof Number ? ((Number) sizeBytesObj).longValue() : 0L;
-        String thumbnailContentType = payload.get("contentType") instanceof String
-                ? (String) payload.get("contentType") : "image/png";
+        String rawStatus = (String) payload.get("status");
 
-        if (sketchId == null || status == null) {
-            return ResponseEntity.badRequest().body(Map.of("error", "sketchId and status are required"));
+        if (sketchId == null || rawStatus == null) {
+            return errorResponse(HttpStatus.BAD_REQUEST, "sketchId and status are required");
         }
 
-        if (!"COMPLETED".equalsIgnoreCase(status)) {
-            LOGGER.warning("Thumbnail generation status not completed: " + status);
+        Optional<JobStatus> parsedStatus = JobStatus.fromString(rawStatus);
+        if (parsedStatus.isEmpty()) {
+            LOGGER.warning("Unknown status received for thumbnail: " + rawStatus);
+            return errorResponse(HttpStatus.BAD_REQUEST, "Unknown status");
+        }
+
+        if (parsedStatus.get() != JobStatus.COMPLETED) {
+            LOGGER.warning("Thumbnail generation status not completed: " + rawStatus);
             return ResponseEntity.ok(Map.of("success", false, "message", "Status not completed"));
         }
 
-        if (thumbnailKey == null || thumbnailKey.isBlank()) {
-            return ResponseEntity.badRequest().body(Map.of("error", "thumbnailKey is required when status is completed"));
+        // Same shared extractor as the export callback, same required-field set (key, content
+        // type, positive size) -- content type still defaults to "image/png" when omitted,
+        // preserving that one deliberate, benign leniency from the original handler; the key
+        // itself is never defaultable and is now rejected consistently with exports rather
+        // than via this handler's own previously-bespoke check.
+        RemoteFileResult file;
+        try {
+            file = RemoteFileResult.require(payload, "thumbnailKey", "contentType", "sizeBytes", "image/png");
+        } catch (ResponseStatusException e) {
+            return errorResponse(e);
         }
 
         Optional<Sketch> optionalSketch = sketchRepository.findById(sketchId);
@@ -154,37 +195,37 @@ public class InternalCallbackController {
                 FileAsset existingPubThumb = pub.getThumbnailFile();
                 FileAsset thumbFile;
                 if (existingPubThumb != null && existingPubThumb.getBucket().equals(assetsBucket)
-                        && existingPubThumb.getPath().equals(thumbnailKey)) {
-                    thumbFile = fileService.updateMetadata(existingPubThumb.getId(), sizeBytes, thumbnailContentType);
+                        && existingPubThumb.getPath().equals(file.key())) {
+                    thumbFile = fileService.updateMetadata(existingPubThumb.getId(), file.sizeBytes(), file.contentType());
                 } else {
                     // Published thumbnails must remain viewable by any browsing user.
-                    thumbFile = fileService.registerExisting(assetsBucket, thumbnailKey, sizeBytes,
-                            thumbnailContentType, pub.getSketch().getOwner(), FileCategory.PUBLISHED_TEMPLATE, true);
+                    thumbFile = fileService.registerExisting(assetsBucket, file.key(), file.sizeBytes(),
+                            file.contentType(), pub.getSketch().getOwner(), FileCategory.PUBLISHED_TEMPLATE, true);
                 }
                 pub.setThumbnailFile(thumbFile);
                 pub.setDemoFile(thumbFile);
                 publishedSketchRepository.save(pub);
-                LOGGER.info(String.format("PublishedSketch %s thumbnail and demo updated to %s", sketchId, thumbnailKey));
+                LOGGER.info(String.format("PublishedSketch %s thumbnail and demo updated to %s", sketchId, file.key()));
                 return ResponseEntity.ok(Map.of("success", true));
             }
             LOGGER.warning("Sketch or PublishedSketch not found for thumbnail callback: " + sketchId);
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Sketch not found"));
+            return errorResponse(HttpStatus.NOT_FOUND, "Sketch not found");
         }
 
         Sketch sketch = optionalSketch.get();
         FileAsset existingThumb = sketch.getThumbnailFile();
         if (existingThumb != null && existingThumb.getBucket().equals(assetsBucket)
-                && existingThumb.getPath().equals(thumbnailKey)) {
+                && existingThumb.getPath().equals(file.key())) {
             // The async renderer overwrote the same key in place — just refresh bookkeeping.
-            fileService.updateMetadata(existingThumb.getId(), sizeBytes, thumbnailContentType);
+            fileService.updateMetadata(existingThumb.getId(), file.sizeBytes(), file.contentType());
         } else {
             sketch.setThumbnailFile(
-                    fileService.registerExisting(assetsBucket, thumbnailKey, sizeBytes, thumbnailContentType,
+                    fileService.registerExisting(assetsBucket, file.key(), file.sizeBytes(), file.contentType(),
                             sketch.getOwner(), FileCategory.SKETCH));
         }
         sketchRepository.save(sketch);
 
-        LOGGER.info(String.format("Sketch %s thumbnail updated to %s", sketchId, thumbnailKey));
+        LOGGER.info(String.format("Sketch %s thumbnail updated to %s", sketchId, file.key()));
         return ResponseEntity.ok(Map.of("success", true));
     }
 }

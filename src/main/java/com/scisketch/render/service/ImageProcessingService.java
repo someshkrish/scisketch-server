@@ -73,26 +73,29 @@ public class ImageProcessingService {
     }
 
     private ProteinRecent updateProteinRecent(String id, Map<String, Object> response) {
-        return repository.findById(id).map(p -> {
-            String thumbMdKey = (String) response.get("thumb_md_key");
-            String thumbSmKey = (String) response.get("thumb_sm_key");
-            long originalSize = sizeOf(response.get("original_size"));
-            long thumbMdSize = sizeOf(response.get("thumb_md_size"));
-            long thumbSmSize = sizeOf(response.get("thumb_sm_size"));
+        // Both thumbnails are required together -- process_image() (scisketch-platform) never
+        // produces one without the other on a "success" response, so a response reporting
+        // success with either key missing/blank is treated as malformed and thrown, which the
+        // caller's existing try/catch (see process()) converts into markAsFailed() -- the same
+        // strict-required-fields rule used by InternalCallbackController's callback handlers,
+        // via the same RemoteFileResult extractor, replacing this method's previous silent
+        // per-key skip (`if (thumbMdKey != null) { ... }`, with no error if absent).
+        RemoteFileResult thumbMd = RemoteFileResult.require(response, "thumb_md_key", null, "thumb_md_size", "image/png");
+        RemoteFileResult thumbSm = RemoteFileResult.require(response, "thumb_sm_key", null, "thumb_sm_size", "image/png");
+        long originalSize = sizeOf(response.get("original_size"));
 
+        return repository.findById(id).map(p -> {
             // process_image() crops the original in place at the same key — refresh its
-            // bookkeeping rather than registering a new FileAsset for the same object.
+            // bookkeeping rather than registering a new FileAsset for the same object. Not
+            // modeled as a RemoteFileResult since there's no new key here, just a size refresh
+            // on an already-known FileAsset.
             if (originalSize > 0 && p.getOriginalImageFile() != null) {
                 fileService.updateMetadata(p.getOriginalImageFile().getId(), originalSize, "image/png");
             }
-            if (thumbMdKey != null) {
-                p.setThumbnailFile(fileService.registerExisting(bucket, thumbMdKey, thumbMdSize, "image/png",
-                        p.getUser(), FileCategory.PROTEIN));
-            }
-            if (thumbSmKey != null) {
-                p.setIconFile(fileService.registerExisting(bucket, thumbSmKey, thumbSmSize, "image/png",
-                        p.getUser(), FileCategory.PROTEIN));
-            }
+            p.setThumbnailFile(fileService.registerExisting(bucket, thumbMd.key(), thumbMd.sizeBytes(),
+                    thumbMd.contentType(), p.getUser(), FileCategory.PROTEIN));
+            p.setIconFile(fileService.registerExisting(bucket, thumbSm.key(), thumbSm.sizeBytes(),
+                    thumbSm.contentType(), p.getUser(), FileCategory.PROTEIN));
             p.setStatus(ProcessingStatus.COMPLETED);
             return repository.save(p);
         }).orElse(null);
