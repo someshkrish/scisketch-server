@@ -1,5 +1,8 @@
 package com.scisketch.render.controller.v1;
 
+import com.scisketch.render.access.AccessControlService;
+import com.scisketch.render.access.AccessLevel;
+import com.scisketch.render.access.ResourceType;
 import com.scisketch.render.modal.Folder;
 import com.scisketch.render.modal.FolderDTO;
 import com.scisketch.render.modal.Sketch;
@@ -26,13 +29,16 @@ public class FolderController {
     private final FolderRepository folderRepository;
     private final UsersRepository usersRepository;
     private final SketchRepository sketchRepository;
+    private final AccessControlService accessControlService;
 
     public FolderController(FolderRepository folderRepository,
                             UsersRepository usersRepository,
-                            SketchRepository sketchRepository) {
+                            SketchRepository sketchRepository,
+                            AccessControlService accessControlService) {
         this.folderRepository = folderRepository;
         this.usersRepository = usersRepository;
         this.sketchRepository = sketchRepository;
+        this.accessControlService = accessControlService;
     }
 
     @GetMapping("/folders")
@@ -134,9 +140,13 @@ public class FolderController {
                         HttpStatus.UNAUTHORIZED, "User not found"));
     }
 
+    /** Owner OR EDIT-level shared access -- a real widening from the old owner-only
+     * check, now that folders can be shared (see AccessControlService). Delete and
+     * rename both go through this, since EDIT is the tier meant to permit
+     * modifying the folder itself, not just its contents. */
     private Folder resolveFolder(String id, Users owner) {
+        accessControlService.requireAccess(ResourceType.FOLDER, id, owner.getId(), AccessLevel.EDIT);
         return folderRepository.findById(id)
-                .filter(f -> f.getOwner().getId().equals(owner.getId()))
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Folder not found or access denied"));
     }

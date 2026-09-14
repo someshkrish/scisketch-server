@@ -54,6 +54,28 @@ public class AccountsController {
         return ResponseEntity.ok(accountsService.getAccountDetails(id));
     }
 
+    /**
+     * Workspace picker's switch action (see DOCUMENTATION.md §11). Greenfield —
+     * no client wiring exists yet, built so it's ready when the picker's
+     * "Continue" button is wired to call it.
+     */
+    @PostMapping("/workspace/{orgId}")
+    public ResponseEntity<?> switchWorkspace(
+            @AuthenticationPrincipal String userId,
+            @PathVariable String orgId,
+            HttpServletResponse response) {
+        try {
+            AuthService.AuthSession session = accountsService.switchWorkspace(userId, orgId);
+            response.addHeader(HttpHeaders.SET_COOKIE, jwtCookieService.buildSessionCookie(session.token()).toString());
+            return ResponseEntity.ok(Map.of(
+                    "status", "OK",
+                    "profile", session.profile()
+            ));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
+        }
+    }
+
     public record CreateAccountRequest(String userName, String emailId, String password) {
     }
 }

@@ -3,6 +3,7 @@ package com.scisketch.render.configuration;
 import com.scisketch.render.modal.*;
 import com.scisketch.render.repository.*;
 import com.scisketch.render.service.FileService;
+import com.scisketch.render.service.OrganizationService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.stereotype.Component;
@@ -25,6 +26,8 @@ public class DatabaseSeeder implements CommandLineRunner {
     private final PublishedSketchMetricsRepository publishedSketchMetricsRepository;
     private final UserToPublishedSketchesMappingRepository userToPublishedSketchesMappingRepository;
     private final FileService fileService;
+    private final OrganizationService organizationService;
+    private final OrgStaffRepository orgStaffRepository;
 
     public DatabaseSeeder(
             SketchRepository sketchRepository,
@@ -33,7 +36,9 @@ public class DatabaseSeeder implements CommandLineRunner {
             PublishedSketchMetaRepository publishedSketchMetaRepository,
             PublishedSketchMetricsRepository publishedSketchMetricsRepository,
             UserToPublishedSketchesMappingRepository userToPublishedSketchesMappingRepository,
-            FileService fileService) {
+            FileService fileService,
+            OrganizationService organizationService,
+            OrgStaffRepository orgStaffRepository) {
         this.sketchRepository = sketchRepository;
         this.usersRepository = usersRepository;
         this.publishedSketchRepository = publishedSketchRepository;
@@ -41,6 +46,8 @@ public class DatabaseSeeder implements CommandLineRunner {
         this.publishedSketchMetricsRepository = publishedSketchMetricsRepository;
         this.userToPublishedSketchesMappingRepository = userToPublishedSketchesMappingRepository;
         this.fileService = fileService;
+        this.organizationService = organizationService;
+        this.orgStaffRepository = orgStaffRepository;
     }
 
     @Override
@@ -124,16 +131,27 @@ public class DatabaseSeeder implements CommandLineRunner {
         LOGGER.info("Seeding completed successfully.");
     }
 
+    /** Grants OrgStaff for the seed user's home org — replaces the old platform-wide
+     * UserRole.ADMIN seed (see DOCUMENTATION.md §11: staff is org-scoped now). */
     private void seedAdminRole() {
         if (adminSeedEmail == null || adminSeedEmail.isBlank()) {
-            LOGGER.info("ADMIN_SEED_EMAIL not set; skipping admin role seed.");
+            LOGGER.info("ADMIN_SEED_EMAIL not set; skipping staff seed.");
             return;
         }
         usersRepository.findByEmailIgnoreCase(adminSeedEmail).ifPresentOrElse(user -> {
-            if (user.getRole() != UserRole.ADMIN) {
-                user.setRole(UserRole.ADMIN);
-                usersRepository.save(user);
-                LOGGER.info("Promoted " + adminSeedEmail + " to ADMIN.");
+            if (user.getLastActiveOrg() == null) {
+                organizationService.createHomeOrgFor(user);
+                user = usersRepository.save(user);
+            }
+            String orgId = user.getLastActiveOrg().getId();
+            if (!orgStaffRepository.existsByOrg_IdAndUser_Id(orgId, user.getId())) {
+                OrgStaff staff = new OrgStaff();
+                staff.setOrg(user.getLastActiveOrg());
+                staff.setUser(user);
+                staff.setGrantedBy(user);
+                staff.setGrantedAt(LocalDateTime.now());
+                orgStaffRepository.save(staff);
+                LOGGER.info("Granted org staff to " + adminSeedEmail + " for their home org.");
             }
         }, () -> LOGGER.warning("ADMIN_SEED_EMAIL user not found yet: " + adminSeedEmail));
     }

@@ -2,6 +2,7 @@ package com.scisketch.render.controller.v1;
 
 import com.scisketch.render.modal.Users;
 import com.scisketch.render.repository.UsersRepository;
+import com.scisketch.render.service.CurrentOrgResolver;
 import com.scisketch.render.service.Entitlement;
 import com.scisketch.render.service.EntitlementService;
 import org.springframework.http.HttpStatus;
@@ -35,10 +36,13 @@ public class EntitlementController {
 
     private final UsersRepository usersRepository;
     private final EntitlementService entitlementService;
+    private final CurrentOrgResolver currentOrgResolver;
 
-    public EntitlementController(UsersRepository usersRepository, EntitlementService entitlementService) {
+    public EntitlementController(UsersRepository usersRepository, EntitlementService entitlementService,
+            CurrentOrgResolver currentOrgResolver) {
         this.usersRepository = usersRepository;
         this.entitlementService = entitlementService;
+        this.currentOrgResolver = currentOrgResolver;
     }
 
     @GetMapping("/me")
@@ -46,7 +50,7 @@ public class EntitlementController {
         Users user = usersRepository.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
 
-        Entitlement entitlement = entitlementService.resolve(user);
+        Entitlement entitlement = entitlementService.resolve(user, currentOrgResolver.resolve(userId));
 
         return ResponseEntity.ok(Map.of(
                 "planCode", entitlement.planCode(),

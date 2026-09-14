@@ -80,11 +80,33 @@ public class FileService {
      */
     public FileAsset requireOwned(String fileId, String userId) {
         FileAsset file = require(fileId);
+        checkOwnership(file, userId);
+        return file;
+    }
+
+    /**
+     * Same ownership check as {@link #requireOwned}, but looked up by the object's actual
+     * storage location (bucket+key) instead of its FileAsset id -- for callers that only have a
+     * raw key to go on, e.g. a chart-export request echoing back a key from an earlier
+     * /chart/.../base64 response. An unregistered key means it was never legitimately produced
+     * by this service for anyone, so it's rejected as not-found rather than silently trusted;
+     * this deliberately never creates a row (unlike {@link #resolveGraphImageReference}, which
+     * is a first-time "register whatever key I'm given" operation) -- registration only happens
+     * once, at the point a key is actually generated, so this stays a pure ownership check.
+     */
+    public FileAsset requireOwnedByKey(String bucket, String key, String userId) {
+        FileAsset file = fileAssetRepository.findByBucketAndPath(bucket, key)
+                .orElseThrow(() -> new ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND,
+                        "File not found"));
+        checkOwnership(file, userId);
+        return file;
+    }
+
+    private void checkOwnership(FileAsset file, String userId) {
         boolean owns = file.getUser() != null && userId != null && file.getUser().getId().equals(userId);
         if (!file.isPublic() && !owns) {
             throw new ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN, "Access denied");
         }
-        return file;
     }
 
     /** Deletes both the S3 object and the FileAsset row. No-op if the fileId is null/unknown. */

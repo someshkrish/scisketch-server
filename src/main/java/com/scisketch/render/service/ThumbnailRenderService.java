@@ -1,5 +1,6 @@
 package com.scisketch.render.service;
 
+import com.scisketch.render.security.ServiceIdentityTokenService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -19,18 +20,20 @@ public class ThumbnailRenderService {
     private static final Logger LOGGER = Logger.getLogger(ThumbnailRenderService.class.getName());
 
     private final RestTemplate restTemplate;
+    private final ServiceIdentityTokenService tokenService;
 
     @Value("${export.microservice.url:http://scisketch-node-microservice:4000}")
     private String nodeMicroserviceUrl;
 
-    @Value("${export.microservice.token:secret_token}")
-    private String nodeMicroserviceToken;
+    @Value("${platform.spring-service.secret}")
+    private String springServiceSecret;
 
     @Value("${spring.application.url:http://scisketch-server:8080}")
     private String serverUrl;
 
-    public ThumbnailRenderService(RestTemplate restTemplate) {
+    public ThumbnailRenderService(RestTemplate restTemplate, ServiceIdentityTokenService tokenService) {
         this.restTemplate = restTemplate;
+        this.tokenService = tokenService;
     }
 
     @Async
@@ -52,7 +55,7 @@ public class ThumbnailRenderService {
 
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
-            headers.set("x-internal-export-token", nodeMicroserviceToken);
+            headers.set("x-internal-service-token", tokenService.issue(springServiceSecret, "scisketch-server"));
 
             HttpEntity<Map<String, Object>> request = new HttpEntity<>(payload, headers);
 

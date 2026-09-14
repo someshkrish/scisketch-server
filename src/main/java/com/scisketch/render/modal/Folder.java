@@ -18,6 +18,12 @@ public class Folder {
     @JoinColumn(name = "owner_user_id", nullable = false)
     private Users owner;
 
+    // Nullable: null means root-level. See AccessControlService for the ancestor
+    // walk this enables (folder shares apply to every descendant folder/sketch).
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "parent_folder_id")
+    private Folder parentFolder;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
@@ -64,6 +70,14 @@ public class Folder {
 
     public void setOwner(Users owner) {
         this.owner = owner;
+    }
+
+    public Folder getParentFolder() {
+        return parentFolder;
+    }
+
+    public void setParentFolder(Folder parentFolder) {
+        this.parentFolder = parentFolder;
     }
 
     public LocalDateTime getCreatedAt() {

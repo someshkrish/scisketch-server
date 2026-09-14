@@ -1,9 +1,14 @@
 package com.scisketch.render.service;
 
 import com.scisketch.render.modal.AuthProvider;
+import com.scisketch.render.modal.MembershipStatus;
+import com.scisketch.render.modal.Organization;
 import com.scisketch.render.modal.Password;
 import com.scisketch.render.modal.UserIdentity;
 import com.scisketch.render.modal.Users;
+import com.scisketch.render.repository.OrgMembershipRepository;
+import com.scisketch.render.repository.OrgStaffRepository;
+import com.scisketch.render.repository.OrganizationRepository;
 import com.scisketch.render.repository.PasswordRepository;
 import com.scisketch.render.repository.UserIdentityRepository;
 import com.scisketch.render.repository.UsersRepository;
@@ -22,18 +27,30 @@ public class AuthService {
     private final UserIdentityRepository userIdentityRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtCookieService jwtCookieService;
+    private final OrganizationService organizationService;
+    private final OrgStaffRepository orgStaffRepository;
+    private final OrgMembershipRepository orgMembershipRepository;
+    private final OrganizationRepository organizationRepository;
 
     public AuthService(
             UsersRepository usersRepository,
             PasswordRepository passwordRepository,
             UserIdentityRepository userIdentityRepository,
             PasswordEncoder passwordEncoder,
-            JwtCookieService jwtCookieService) {
+            JwtCookieService jwtCookieService,
+            OrganizationService organizationService,
+            OrgStaffRepository orgStaffRepository,
+            OrgMembershipRepository orgMembershipRepository,
+            OrganizationRepository organizationRepository) {
         this.usersRepository = usersRepository;
         this.passwordRepository = passwordRepository;
         this.userIdentityRepository = userIdentityRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtCookieService = jwtCookieService;
+        this.organizationService = organizationService;
+        this.orgStaffRepository = orgStaffRepository;
+        this.orgMembershipRepository = orgMembershipRepository;
+        this.organizationRepository = organizationRepository;
     }
 
     @Transactional
@@ -46,6 +63,9 @@ public class AuthService {
         Users user = new Users();
         user.setDisplayName(blankToFallback(displayName, normalizedEmail));
         user.setEmail(normalizedEmail);
+        user = usersRepository.save(user);
+
+        organizationService.createHomeOrgFor(user);
         user = usersRepository.save(user);
 
         Password password = new Password();
@@ -84,6 +104,9 @@ public class AuthService {
             user.setDisplayName(blankToFallback(displayName, normalizedEmail));
             user.setEmail(normalizedEmail);
             user.setProfileImageUrl(avatarUrl);
+            user = usersRepository.save(user);
+
+            organizationService.createHomeOrgFor(user);
             user = usersRepository.save(user);
 
             UserIdentity identity = new UserIdentity();
@@ -133,6 +156,32 @@ public class AuthService {
         return issueSession(user);
     }
 
+    /**
+     * Workspace picker's switch action — Chrome-profile-style, see
+     * DOCUMENTATION.md §11. Verifies the caller actually has an ACTIVE
+     * membership in the target org (never trusts the client's choice blindly),
+     * updates lastActiveOrgId, and reissues the session cookie carrying the new
+     * activeOrgId claim so the switch takes effect immediately, no re-login.
+     */
+    @Transactional
+    public AuthSession switchActiveOrg(String userId, String orgId) {
+        Users user = usersRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("User not found."));
+
+        boolean isActiveMember = orgMembershipRepository
+                .existsByOrg_IdAndUser_IdAndStatus(orgId, userId, MembershipStatus.ACTIVE);
+        if (!isActiveMember) {
+            throw new IllegalArgumentException("Not an active member of that organization.");
+        }
+
+        Organization org = organizationRepository.findById(orgId)
+                .orElseThrow(() -> new IllegalArgumentException("Organization not found."));
+
+        user.setLastActiveOrg(org);
+        user = usersRepository.save(user);
+        return issueSession(user);
+    }
+
     @Transactional
     public void logout(String userId) {
         usersRepository.findById(userId).ifPresent(user -> {
@@ -167,13 +216,20 @@ public class AuthService {
                 .map(Enum::name)
                 .toList();
 
+        // Platform-wide UserRole.ADMIN is gone; this field is preserved for wire
+        // compatibility with the client's existing `profile.role === 'ADMIN'`
+        // check (gates the legacy admin nav link), now backed by org-scoped
+        // OrgStaff for whichever org is active for this user.
+        String activeOrgId = user.getLastActiveOrg() != null ? user.getLastActiveOrg().getId() : null;
+        boolean isStaff = activeOrgId != null && orgStaffRepository.existsByOrg_IdAndUser_Id(activeOrgId, user.getId());
+
         return new AuthProfile(
                 user.getId(),
                 user.getDisplayName(),
                 user.getEmail(),
                 user.getProfileImageUrl(),
                 providers,
-                user.getRole().name()
+                isStaff ? "ADMIN" : "USER"
         );
     }
 

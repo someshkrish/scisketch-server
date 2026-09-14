@@ -49,6 +49,13 @@ public class JwtCookieService {
                 .claim("sessionVersion", user.getSessionVersion())
                 .claim("providers", providerNames);
 
+        // Workspace-picker context: which org this session currently acts as.
+        // Refreshed here (login/signup) and by the workspace-switch endpoint;
+        // read via CurrentOrgResolver, never trusted from anywhere but this claim.
+        if (user.getLastActiveOrg() != null) {
+            claimsBuilder.claim("activeOrgId", user.getLastActiveOrg().getId());
+        }
+
         if (user.getProfileImageUrl() != null) {
             claimsBuilder.claim("avatarUrl", user.getProfileImageUrl());
         }

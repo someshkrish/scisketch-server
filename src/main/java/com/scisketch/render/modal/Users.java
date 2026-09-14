@@ -3,8 +3,6 @@ package com.scisketch.render.modal;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
-import jakarta.persistence.EnumType;
-import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
@@ -43,16 +41,14 @@ public class Users {
     @Column(name = "session_version", nullable = false)
     private Integer sessionVersion = 0;
 
-    @Enumerated(EnumType.STRING)
-    @Column(name = "role", nullable = false, length = 20)
-    private UserRole role = UserRole.USER;
-
-    // Phase 4a -- nullable on purpose: an unassigned account resolves through
-    // `entitlements.default-plan` in EntitlementService rather than carrying a
-    // row, so the whole install's default can be flipped by one property.
+    // UX default for the workspace picker's next pre-selection only -- never the
+    // security-relevant source of truth for "what org is this request running
+    // as" (that's the activeOrgId session/JWT claim, see CurrentOrgResolver).
+    // Platform-wide role and per-user plan (both formerly here) are superseded
+    // by org-scoped OrgStaff and Organization.planName respectively.
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "plan_code")
-    private Plan plan;
+    @JoinColumn(name = "last_active_org_id")
+    private Organization lastActiveOrg;
 
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
@@ -149,20 +145,12 @@ public class Users {
         this.sessionVersion = sessionVersion;
     }
 
-    public UserRole getRole() {
-        return role;
+    public Organization getLastActiveOrg() {
+        return lastActiveOrg;
     }
 
-    public void setRole(UserRole role) {
-        this.role = role;
-    }
-
-    public Plan getPlan() {
-        return plan;
-    }
-
-    public void setPlan(Plan plan) {
-        this.plan = plan;
+    public void setLastActiveOrg(Organization lastActiveOrg) {
+        this.lastActiveOrg = lastActiveOrg;
     }
 
     public LocalDateTime getCreatedAt() {

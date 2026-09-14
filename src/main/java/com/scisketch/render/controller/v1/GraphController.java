@@ -1,5 +1,8 @@
 package com.scisketch.render.controller.v1;
 
+import com.scisketch.render.access.AccessControlService;
+import com.scisketch.render.access.AccessLevel;
+import com.scisketch.render.access.ResourceType;
 import com.scisketch.render.modal.*;
 import com.scisketch.render.repository.*;
 import com.scisketch.render.service.FileService;
@@ -36,6 +39,7 @@ public class GraphController {
     private final UsersRepository usersRepository;
     private final SketchRepository sketchRepository;
     private final FileService fileService;
+    private final AccessControlService accessControlService;
     private final String bucket;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -46,6 +50,7 @@ public class GraphController {
                            UsersRepository usersRepository,
                            SketchRepository sketchRepository,
                            FileService fileService,
+                           AccessControlService accessControlService,
                            @Value("${s3.bucket:protein-assets}") String bucket) {
         this.graphRepository = graphRepository;
         this.graphConfigRepository = graphConfigRepository;
@@ -54,6 +59,7 @@ public class GraphController {
         this.usersRepository = usersRepository;
         this.sketchRepository = sketchRepository;
         this.fileService = fileService;
+        this.accessControlService = accessControlService;
         this.bucket = bucket;
     }
 
@@ -69,7 +75,7 @@ public class GraphController {
             @RequestParam(defaultValue = "desc") String sortDir) {
         try {
             resolveUser(userId);
-            assertProjectOwned(projectId, userId);
+            requireProjectAccess(projectId, userId, AccessLevel.VIEW);
 
             String sortField = "createdAt";
             if ("updatedAt".equalsIgnoreCase(sortBy) || "name".equalsIgnoreCase(sortBy)) {
@@ -117,7 +123,7 @@ public class GraphController {
 
             Graph graph = graphRepository.findById(id)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Graph not found"));
-            assertGraphOwned(graph, userId);
+            requireGraphAccess(graph, userId, AccessLevel.VIEW);
 
             // Check config
             GraphConfig config = graph.getConfig();
@@ -208,21 +214,21 @@ public class GraphController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
     }
 
-    /** A graph is owned via its dataset's owner; deny (as 404) any cross-tenant reference. */
-    private void assertGraphOwned(Graph graph, String userId) {
+    /** A graph is content inside a shared Sketch (its dataset's project), not a peer
+     * resource -- access follows the project's sharing, same principle as
+     * DatasetController.requireDatasetAccess. */
+    private void requireGraphAccess(Graph graph, String userId, AccessLevel minLevel) {
         Dataset dataset = graph.getDataset();
-        if (dataset == null || dataset.getOwner() == null
-                || !dataset.getOwner().getId().equals(userId)) {
+        String projectId = dataset != null ? dataset.getProjectId() : null;
+        if (projectId == null || projectId.isBlank()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Graph not found");
         }
+        accessControlService.requireAccess(ResourceType.SKETCH, projectId, userId, minLevel);
     }
 
-    /** Graphs are listed by project (a Sketch id); ensure the caller owns that project. */
-    private void assertProjectOwned(String projectId, String userId) {
-        sketchRepository.findById(projectId)
-                .filter(s -> s.getOwner().getId().equals(userId))
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Project not found or access denied"));
+    /** Graphs are listed by project (a Sketch id); ensure the caller has at least minLevel access. */
+    private void requireProjectAccess(String projectId, String userId, AccessLevel minLevel) {
+        accessControlService.requireAccess(ResourceType.SKETCH, projectId, userId, minLevel);
     }
 
     private Map<String, Object> mapGraphToResponseMap(Graph g) {
@@ -304,7 +310,7 @@ public class GraphController {
             resolveUser(userId);
             Graph graph = graphRepository.findById(id)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Graph not found"));
-            assertGraphOwned(graph, userId);
+            requireGraphAccess(graph, userId, AccessLevel.EDIT);
 
             if (body.containsKey("name")) {
                 graph.setName((String) body.get("name"));
@@ -399,7 +405,7 @@ public class GraphController {
             resolveUser(userId);
             Graph graph = graphRepository.findById(id)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Graph not found"));
-            assertGraphOwned(graph, userId);
+            requireGraphAccess(graph, userId, AccessLevel.EDIT);
             graphRepository.delete(graph);
             return ResponseEntity.noContent().build();
         } catch (ResponseStatusException e) {

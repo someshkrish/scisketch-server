@@ -1,5 +1,8 @@
 package com.scisketch.render.controller.v1;
 
+import com.scisketch.render.access.AccessControlService;
+import com.scisketch.render.access.AccessLevel;
+import com.scisketch.render.access.ResourceType;
 import com.scisketch.render.modal.FileAsset;
 import com.scisketch.render.modal.FileCategory;
 import com.scisketch.render.modal.Sketch;
@@ -58,6 +61,7 @@ public class SketchController {
     private final PublishedSketchRepository publishedSketchRepository;
     private final FileService fileService;
     private final ThumbnailRenderService thumbnailRenderService;
+    private final AccessControlService accessControlService;
     private final String bucket;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -70,6 +74,7 @@ public class SketchController {
                             PublishedSketchRepository publishedSketchRepository,
                             FileService fileService,
                             ThumbnailRenderService thumbnailRenderService,
+                            AccessControlService accessControlService,
                             @Value("${s3.bucket:protein-assets}") String bucket) {
         this.sketchRepository = sketchRepository;
         this.usersRepository = usersRepository;
@@ -80,6 +85,7 @@ public class SketchController {
         this.publishedSketchRepository = publishedSketchRepository;
         this.fileService = fileService;
         this.thumbnailRenderService = thumbnailRenderService;
+        this.accessControlService = accessControlService;
         this.bucket = bucket;
     }
 
@@ -130,9 +136,20 @@ public class SketchController {
                 }
             }
 
-            Page<Sketch> sketchPage = sketchRepository.findSketchesPaged(
-                    user, search, folderId, filterTypes, excludeTypes, types, pageable
-            );
+            // A folder can be browsed by anyone with share-based access to it, not just
+            // its owner (needed for a share link or the "Shared files" view to actually
+            // open a shared folder) -- requireAccess also covers the owner case (they
+            // always resolve to EDIT), so this replaces the owner-only path entirely
+            // rather than branching on top of it.
+            Page<Sketch> sketchPage;
+            if (folderId != null && !folderId.isBlank()) {
+                accessControlService.requireAccess(ResourceType.FOLDER, folderId, user.getId(), AccessLevel.VIEW);
+                sketchPage = sketchRepository.findSketchesInFolderPaged(
+                        folderId, search, filterTypes, excludeTypes, types, pageable);
+            } else {
+                sketchPage = sketchRepository.findSketchesPaged(
+                        user, search, null, filterTypes, excludeTypes, types, pageable);
+            }
 
             Page<SketchDTO> dtoPage = sketchPage.map(s -> {
                 long graphCount = graphRepository.countByDatasetProjectId(s.getId());
@@ -217,7 +234,7 @@ public class SketchController {
             @RequestBody String sceneGraphJson) {
         try {
             Users user = resolveUser(userId);
-            Sketch sketch = resolveSketch(id, user);
+            Sketch sketch = resolveSketchForAccess(id, userId, AccessLevel.EDIT);
 
             if (name != null && !name.isBlank()) {
                 sketch.setName(name.trim());
@@ -282,8 +299,7 @@ public class SketchController {
             @AuthenticationPrincipal String userId,
             @PathVariable String id) {
         try {
-            Users user = resolveUser(userId);
-            Sketch sketch = resolveSketch(id, user);
+            Sketch sketch = resolveSketchForAccess(id, userId, AccessLevel.VIEW);
 
             if (sketch.getFile() == null) {
                 return ResponseEntity.ok()
@@ -312,7 +328,7 @@ public class SketchController {
             @RequestParam("file") MultipartFile file) {
         try {
             Users user = resolveUser(userId);
-            Sketch sketch = resolveSketch(id, user);
+            Sketch sketch = resolveSketchForAccess(id, userId, AccessLevel.EDIT);
 
             String thumbKey = "sketches/" + userId + "/" + id + "/thumbnail.png";
             byte[] data = file.getBytes();
@@ -457,8 +473,7 @@ public class SketchController {
             @AuthenticationPrincipal String userId,
             @PathVariable String id) {
         try {
-            Users user = resolveUser(userId);
-            Sketch sketch = resolveSketch(id, user);
+            Sketch sketch = resolveSketchForAccess(id, userId, AccessLevel.VIEW);
 
             List<SketchMeta> metas = sketchMetaRepository.findBySketchId(id);
 
@@ -488,6 +503,79 @@ public class SketchController {
         }
     }
 
+    /** Backs the "Shared files" sidebar view -- sketches shared with the caller
+     * directly, via an org, or inherited from a shared folder, excluding anything
+     * they own themselves. See AccessControlService.listSharedWithMe. */
+    @GetMapping("/shared-with-me")
+    public ResponseEntity<?> listSharedWithMe(
+            @AuthenticationPrincipal String userId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "12") int size,
+            @RequestParam(required = false) String search) {
+        try {
+            Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "updatedAt"));
+            Page<Sketch> sketchPage = accessControlService.listSharedWithMe(userId, search, pageable);
+            Page<Map<String, Object>> dtoPage = sketchPage.map(s -> {
+                long graphCount = graphRepository.countByDatasetProjectId(s.getId());
+                SketchDTO base = SketchDTO.from(s, S3_DOWNLOAD_BASE, graphCount);
+                AccessLevel level = accessControlService.resolveSketchAccess(s.getId(), userId);
+                Map<String, Object> dto = new HashMap<>();
+                dto.put("id", base.id());
+                dto.put("name", base.name());
+                dto.put("description", base.description());
+                dto.put("fileId", base.fileId());
+                dto.put("thumbnailUrl", base.thumbnailUrl());
+                dto.put("sceneGraphUrl", base.sceneGraphUrl());
+                dto.put("type", base.type());
+                dto.put("createdAt", base.createdAt());
+                dto.put("updatedAt", base.updatedAt());
+                dto.put("folderId", base.folderId());
+                dto.put("graphCount", base.graphCount());
+                dto.put("permission", level.name());
+                dto.put("owner", Map.of("name", s.getOwner().getDisplayName(), "email", s.getOwner().getEmail()));
+                return dto;
+            });
+            return ResponseEntity.ok(dtoPage);
+        } catch (Exception e) {
+            LOGGER.severe("Failed to list shared-with-me sketches: " + e.getMessage());
+            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    /** Single-sketch fetch, access-checked (not owner-only) -- used by the share-link
+     * redirect page to learn a resolved sketch's {@code type} (it decides which editor
+     * route to land on) without needing the owner-gated list/meta endpoints. */
+    @GetMapping("/{id}")
+    public ResponseEntity<?> getSketch(@AuthenticationPrincipal String userId, @PathVariable String id) {
+        try {
+            Sketch sketch = resolveSketchForAccess(id, userId, AccessLevel.VIEW);
+            long graphCount = graphRepository.countByDatasetProjectId(id);
+            SketchDTO base = SketchDTO.from(sketch, S3_DOWNLOAD_BASE, graphCount);
+            boolean isOwner = sketch.getOwner().getId().equals(userId);
+            AccessLevel level = isOwner ? AccessLevel.EDIT : accessControlService.resolveSketchAccess(id, userId);
+            Map<String, Object> dto = new HashMap<>();
+            dto.put("id", base.id());
+            dto.put("name", base.name());
+            dto.put("description", base.description());
+            dto.put("fileId", base.fileId());
+            dto.put("thumbnailUrl", base.thumbnailUrl());
+            dto.put("sceneGraphUrl", base.sceneGraphUrl());
+            dto.put("type", base.type());
+            dto.put("createdAt", base.createdAt());
+            dto.put("updatedAt", base.updatedAt());
+            dto.put("folderId", base.folderId());
+            dto.put("graphCount", base.graphCount());
+            dto.put("permission", level.name());
+            dto.put("isOwner", isOwner);
+            return ResponseEntity.ok(dto);
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            LOGGER.severe("Failed to fetch sketch " + id + ": " + e.getMessage());
+            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+        }
+    }
+
     private Users resolveUser(String userId) {
         return usersRepository.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(
@@ -500,6 +588,18 @@ public class SketchController {
                 .orElseThrow(() -> new ResponseStatusException(
                         org.springframework.http.HttpStatus.NOT_FOUND,
                         "Sketch not found or access denied"));
+    }
+
+    /** Read/write path for a sketch that isn't gated by ownership -- a share (direct or
+     * folder-inherited) at {@code minLevel} or higher is enough. Used by the endpoints
+     * that actually view/edit a sketch's content (scenegraph, meta, thumbnail); rename/
+     * delete/move stay on the owner-only {@link #resolveSketch} above, deliberately --
+     * those are organizational actions, not "editing," and remain the owner's alone. */
+    private Sketch resolveSketchForAccess(String id, String userId, AccessLevel minLevel) {
+        accessControlService.requireAccess(ResourceType.SKETCH, id, userId, minLevel);
+        return sketchRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        org.springframework.http.HttpStatus.NOT_FOUND, "Sketch not found"));
     }
 
     private static String buildS3Key(String userId, String sketchId) {

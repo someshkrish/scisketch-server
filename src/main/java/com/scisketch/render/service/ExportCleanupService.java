@@ -36,15 +36,25 @@ public class ExportCleanupService {
         List<ExportJob> stale = exportJobRepository
                 .findByStatusAndResultFileIsNotNullAndCompletedAtBefore("COMPLETED", cutoff);
 
+        int cleaned = 0;
         for (ExportJob job : stale) {
-            fileService.delete(job.getResultFile().getId());
-            job.setResultFile(null);
-            job.setStatus("EXPIRED");
-            exportJobRepository.save(job);
+            try {
+                // Clear the FK (result_file_id) in the DB before deleting the FileAsset row --
+                // export_jobs.result_file_id references files.id, so deleting the file first
+                // (while the job row still points at it) trips that FK constraint every time.
+                String resultFileId = job.getResultFile().getId();
+                job.setResultFile(null);
+                job.setStatus("EXPIRED");
+                exportJobRepository.save(job);
+                fileService.delete(resultFileId);
+                cleaned++;
+            } catch (Exception e) {
+                LOGGER.warning("Failed to clean up export job " + job.getId() + ": " + e.getMessage());
+            }
         }
 
-        if (!stale.isEmpty()) {
-            LOGGER.info("Cleaned up " + stale.size() + " expired export job(s)");
+        if (cleaned > 0) {
+            LOGGER.info("Cleaned up " + cleaned + " expired export job(s)");
         }
     }
 }

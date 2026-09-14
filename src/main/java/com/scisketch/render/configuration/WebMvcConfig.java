@@ -1,8 +1,10 @@
 package com.scisketch.render.configuration;
 
+import com.scisketch.render.security.RequireServiceCallerInterceptor;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.web.servlet.resource.PathResourceResolver;
@@ -11,6 +13,19 @@ import java.io.IOException;
 
 @Configuration
 public class WebMvcConfig implements WebMvcConfigurer {
+
+    private final RequireServiceCallerInterceptor requireServiceCallerInterceptor;
+
+    public WebMvcConfig(RequireServiceCallerInterceptor requireServiceCallerInterceptor) {
+        this.requireServiceCallerInterceptor = requireServiceCallerInterceptor;
+    }
+
+    @Override
+    public void addInterceptors(InterceptorRegistry registry) {
+        registry.addInterceptor(requireServiceCallerInterceptor)
+                .addPathPatterns("/internal/**")
+                .excludePathPatterns("/internal/health");
+    }
 
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {

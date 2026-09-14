@@ -17,4 +17,8 @@ public class AccountsService {
     public AuthService.AuthProfile getAccountDetails(String id) {
         return authService.getProfile(id);
     }
+
+    public AuthService.AuthSession switchWorkspace(String userId, String orgId) {
+        return authService.switchActiveOrg(userId, orgId);
+    }
 }

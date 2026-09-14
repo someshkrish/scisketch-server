@@ -5,9 +5,14 @@ import com.scisketch.render.modal.Users;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.List;
 
 @Repository
 public interface FolderRepository extends JpaRepository<Folder, String> {
     List<Folder> findByOwnerOrderByUpdatedAtDesc(Users owner);
+
+    /** One level of children for a set of parent folders -- used to walk a shared
+     * folder's descendants breadth-first. See AccessControlService.listSharedWithMe. */
+    List<Folder> findByParentFolder_IdIn(Collection<String> parentFolderIds);
 }

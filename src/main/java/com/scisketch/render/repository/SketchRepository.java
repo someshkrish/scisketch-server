@@ -33,4 +33,37 @@ public interface SketchRepository extends JpaRepository<Sketch, String> {
             @Param("types") Collection<Integer> types,
             Pageable pageable
     );
+
+    /** Same filters as {@link #findSketchesPaged}, minus the owner filter -- used once
+     * access to the folder itself has already been checked (AccessControlService), so a
+     * folder's contents are visible to anyone with folder access, not just its owner. */
+    @Query("SELECT s FROM Sketch s WHERE s.folder.id = :folderId " +
+           "AND (:search IS NULL OR :search = '' OR LOWER(s.name) LIKE LOWER(CONCAT('%', :search, '%'))) " +
+           "AND (:filterTypes = false OR " +
+           "     (:excludeTypes = true AND s.type NOT IN :types) OR " +
+           "     (:excludeTypes = false AND s.type IN :types))")
+    Page<Sketch> findSketchesInFolderPaged(
+            @Param("folderId") String folderId,
+            @Param("search") String search,
+            @Param("filterTypes") boolean filterTypes,
+            @Param("excludeTypes") boolean excludeTypes,
+            @Param("types") Collection<Integer> types,
+            Pageable pageable
+    );
+
+    /** "Shared files": sketches owned by someone else that are either shared directly
+     * or reachable through a shared folder (folderIds already includes descendants --
+     * see AccessControlService.listSharedWithMe). Both id collections must be non-empty;
+     * pass a sentinel that can't match a real id when a caller has none of one kind,
+     * since JPQL's IN rejects an empty collection. */
+    @Query("SELECT s FROM Sketch s WHERE s.owner.id <> :userId " +
+           "AND (s.folder.id IN :folderIds OR s.id IN :sketchIds) " +
+           "AND (:search IS NULL OR :search = '' OR LOWER(s.name) LIKE LOWER(CONCAT('%', :search, '%')))")
+    Page<Sketch> findSharedWithMe(
+            @Param("userId") String userId,
+            @Param("folderIds") Collection<String> folderIds,
+            @Param("sketchIds") Collection<String> sketchIds,
+            @Param("search") String search,
+            Pageable pageable
+    );
 }

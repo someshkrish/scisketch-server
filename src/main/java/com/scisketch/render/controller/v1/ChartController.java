@@ -1,11 +1,15 @@
 package com.scisketch.render.controller.v1;
 
+import com.scisketch.render.access.AccessControlService;
+import com.scisketch.render.access.AccessLevel;
+import com.scisketch.render.access.ResourceType;
 import com.scisketch.render.modal.FileCategory;
 import com.scisketch.render.modal.Sketch;
 import com.scisketch.render.modal.Users;
 import com.scisketch.render.repository.SketchRepository;
 import com.scisketch.render.repository.UsersRepository;
 import com.scisketch.render.service.FileService;
+import com.scisketch.render.security.ServiceIdentityTokenService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -24,25 +28,31 @@ public class ChartController {
 
     private final RestTemplate restTemplate;
     private final String utilsUrl;
-    private final String internalToken;
+    private final String springServiceSecret;
+    private final ServiceIdentityTokenService tokenService;
     private final SketchRepository sketchRepository;
     private final UsersRepository usersRepository;
     private final FileService fileService;
+    private final AccessControlService accessControlService;
     private final String bucket;
 
     public ChartController(RestTemplate restTemplate,
                            @Value("${scisketch.utils.url:http://localhost:5001}") String utilsUrl,
-                           @Value("${scisketch.utils.token:secret_token}") String internalToken,
+                           @Value("${platform.spring-service.secret}") String springServiceSecret,
+                           ServiceIdentityTokenService tokenService,
                            SketchRepository sketchRepository,
                            UsersRepository usersRepository,
                            FileService fileService,
+                           AccessControlService accessControlService,
                            @Value("${s3.bucket:protein-assets}") String bucket) {
         this.restTemplate = restTemplate;
         this.utilsUrl = utilsUrl;
-        this.internalToken = internalToken;
+        this.springServiceSecret = springServiceSecret;
+        this.tokenService = tokenService;
         this.sketchRepository = sketchRepository;
         this.usersRepository = usersRepository;
         this.fileService = fileService;
+        this.accessControlService = accessControlService;
         this.bucket = bucket;
     }
 
@@ -61,7 +71,7 @@ public class ChartController {
 
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
-            headers.set("x-internal-token", internalToken);
+            headers.set("x-internal-service-token", tokenService.issue(springServiceSecret, "scisketch-server"));
 
             HttpEntity<Map<String, Object>> requestEntity = new HttpEntity<>(body, headers);
 
@@ -70,19 +80,29 @@ public class ChartController {
             if (response.getStatusCode() == HttpStatus.OK && response.getBody() != null) {
                 Map<?, ?> responseBody = response.getBody();
                 String imageUrl = (String) responseBody.get("image");
-                if (imageUrl != null && projectId != null && !projectId.isBlank()) {
-                    String s3Key = null;
-                    int keyIndex = imageUrl.indexOf("key=");
-                    if (keyIndex != -1) {
-                        s3Key = imageUrl.substring(keyIndex + 4);
-                    }
-                    if (s3Key != null && !s3Key.isBlank()) {
-                        Users user = resolveUser(userId);
-                        Sketch sketch = resolveSketch(projectId, user);
+                if (imageUrl != null) {
+                    Users user = resolveUser(userId);
+                    // Register every freshly generated chart image as owned by whoever generated
+                    // it -- the ONLY point a raw scisketch-platform-written key becomes an owned
+                    // FileAsset. Without this, the key was never tracked at all, so anyone could
+                    // later reference it in an /exports request (options.key) and Python would
+                    // load and re-export it regardless of who actually generated it -- a
+                    // confirmed IDOR closed by this registration + ExportService.createExportJob's
+                    // FileService.requireOwnedByKey check on the way out.
+                    fileService.resolveGraphImageReference(imageUrl, bucket, user);
 
-                        String thumbKey = "sketches/" + userId + "/" + projectId + "/thumbnail.png";
-                        sketch.setThumbnailFile(fileService.copyRaw(bucket, s3Key, bucket, thumbKey, user, FileCategory.SKETCH));
-                        sketchRepository.save(sketch);
+                    if (projectId != null && !projectId.isBlank()) {
+                        String s3Key = null;
+                        int keyIndex = imageUrl.indexOf("key=");
+                        if (keyIndex != -1) {
+                            s3Key = imageUrl.substring(keyIndex + 4);
+                        }
+                        if (s3Key != null && !s3Key.isBlank()) {
+                            Sketch sketch = resolveSketch(projectId, userId);
+                            String thumbKey = "sketches/" + userId + "/" + projectId + "/thumbnail.png";
+                            sketch.setThumbnailFile(fileService.copyRaw(bucket, s3Key, bucket, thumbKey, user, FileCategory.SKETCH));
+                            sketchRepository.save(sketch);
+                        }
                     }
                 }
             }
@@ -103,11 +123,9 @@ public class ChartController {
                         HttpStatus.UNAUTHORIZED, "User not found"));
     }
 
-    private Sketch resolveSketch(String id, Users owner) {
+    private Sketch resolveSketch(String id, String userId) {
+        accessControlService.requireAccess(ResourceType.SKETCH, id, userId, AccessLevel.EDIT);
         return sketchRepository.findById(id)
-                .filter(s -> s.getOwner().getId().equals(owner.getId()))
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
-                        "Sketch not found or access denied"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Sketch not found"));
     }
 }

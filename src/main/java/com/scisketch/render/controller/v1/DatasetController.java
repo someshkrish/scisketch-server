@@ -1,5 +1,8 @@
 package com.scisketch.render.controller.v1;
 
+import com.scisketch.render.access.AccessControlService;
+import com.scisketch.render.access.AccessLevel;
+import com.scisketch.render.access.ResourceType;
 import com.scisketch.render.modal.*;
 import com.scisketch.render.repository.*;
 import com.scisketch.render.service.FileService;
@@ -45,6 +48,7 @@ public class DatasetController {
     private final GraphFilterRepository graphFilterRepository;
     private final SheetColumnTypeRepository sheetColumnTypeRepository;
     private final FileService fileService;
+    private final AccessControlService accessControlService;
     private final String bucket;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -59,6 +63,7 @@ public class DatasetController {
                              GraphFilterRepository graphFilterRepository,
                              SheetColumnTypeRepository sheetColumnTypeRepository,
                              FileService fileService,
+                             AccessControlService accessControlService,
                              @Value("${s3.bucket:protein-assets}") String bucket) {
         this.datasetRepository = datasetRepository;
         this.analysisRepository = analysisRepository;
@@ -71,6 +76,7 @@ public class DatasetController {
         this.graphFilterRepository = graphFilterRepository;
         this.sheetColumnTypeRepository = sheetColumnTypeRepository;
         this.fileService = fileService;
+        this.accessControlService = accessControlService;
         this.bucket = bucket;
     }
 
@@ -100,6 +106,7 @@ public class DatasetController {
             Object dataVal = body.get("data");
             String projectId = (String) body.get("project_id");
             Object metaVal = body.get("project_metadata");
+            requireProjectAccess(projectId, userId, AccessLevel.EDIT);
 
             if (name == null || name.isBlank()) {
                 return ResponseEntity.badRequest().body(Map.of("error", "Name is required"));
@@ -172,6 +179,8 @@ public class DatasetController {
             }
 
             return ResponseEntity.status(HttpStatus.CREATED).body(parseDatasetToMap(dataset));
+        } catch (ResponseStatusException e) {
+            throw e;
         } catch (Exception e) {
             LOGGER.severe("Failed to create dataset: " + e.getMessage());
             return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
@@ -199,22 +208,18 @@ public class DatasetController {
             @AuthenticationPrincipal String userId,
             @PathVariable String id) {
         try {
-            Users user = resolveUser(userId);
+            resolveUser(userId);
             Optional<Dataset> optDataset = datasetRepository.findById(id);
             if (optDataset.isPresent()) {
                 Dataset dataset = optDataset.get();
-                if (!dataset.getOwner().getId().equals(user.getId())) {
-                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Access denied"));
-                }
+                requireDatasetAccess(dataset, userId, AccessLevel.VIEW);
                 return ResponseEntity.ok(getOrDeriveColumnTypes(dataset));
             }
 
             Optional<SubDataset> optSub = subDatasetRepository.findById(id);
             if (optSub.isPresent()) {
                 SubDataset sd = optSub.get();
-                if (!sd.getDataset().getOwner().getId().equals(user.getId())) {
-                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Access denied"));
-                }
+                requireDatasetAccess(sd.getDataset(), userId, AccessLevel.VIEW);
 
                 List<SheetColumnType> scts = sheetColumnTypeRepository.findBySheetId(sd.getId());
                 List<Map<String, Object>> columnTypes = new ArrayList<>();
@@ -275,7 +280,7 @@ public class DatasetController {
             @RequestBody Map<String, Object> body) {
         try {
             Users user = resolveUser(userId);
-            Dataset dataset = resolveDataset(id, user);
+            Dataset dataset = resolveDatasetForAccess(id, userId, AccessLevel.EDIT);
 
             if (body.containsKey("name")) {
                 dataset.setName((String) body.get("name"));
@@ -384,8 +389,8 @@ public class DatasetController {
             @AuthenticationPrincipal String userId,
             @PathVariable String id) {
         try {
-            Users user = resolveUser(userId);
-            Dataset dataset = resolveDataset(id, user);
+            resolveUser(userId);
+            Dataset dataset = resolveDatasetForAccess(id, userId, AccessLevel.EDIT);
             datasetRepository.delete(dataset);
             return ResponseEntity.noContent().build();
         } catch (ResponseStatusException e) {
@@ -401,7 +406,8 @@ public class DatasetController {
             @AuthenticationPrincipal String userId,
             @PathVariable String projectId) {
         try {
-            Users user = resolveUser(userId);
+            resolveUser(userId);
+            requireProjectAccess(projectId, userId, AccessLevel.VIEW);
 
             String workspaceName = "Graph Workspace";
             Optional<Sketch> sketchOpt = sketchRepository.findById(projectId);
@@ -409,7 +415,7 @@ public class DatasetController {
                 workspaceName = sketchOpt.get().getName();
             }
 
-            List<Dataset> datasets = datasetRepository.findByProjectIdAndOwnerOrderByCreatedAtDesc(projectId, user);
+            List<Dataset> datasets = datasetRepository.findByProjectIdOrderByCreatedAtDesc(projectId);
             datasets.sort(Comparator.comparing(Dataset::getCreatedAt));
 
             List<Map<String, Object>> sheetsList = new ArrayList<>();
@@ -455,6 +461,8 @@ public class DatasetController {
             response.put("sheets", sheetsList);
 
             return ResponseEntity.ok(response);
+        } catch (ResponseStatusException e) {
+            throw e;
         } catch (Exception e) {
             LOGGER.severe("Failed to get project datasets: " + e.getMessage());
             return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
@@ -467,8 +475,8 @@ public class DatasetController {
             @PathVariable String id,
             @RequestBody Map<String, Object> body) {
         try {
-            Users user = resolveUser(userId);
-            Dataset dataset = resolveDataset(id, user);
+            resolveUser(userId);
+            Dataset dataset = resolveDatasetForAccess(id, userId, AccessLevel.EDIT);
 
             String name = (String) body.get("name");
             String analysisType = (String) body.get("analysis_type");
@@ -536,8 +544,8 @@ public class DatasetController {
             @PathVariable String datasetId,
             @PathVariable String analysisId) {
         try {
-            Users user = resolveUser(userId);
-            Dataset dataset = resolveDataset(datasetId, user);
+            resolveUser(userId);
+            Dataset dataset = resolveDatasetForAccess(datasetId, userId, AccessLevel.EDIT);
 
             Analysis analysis = analysisRepository.findById(analysisId)
                     .filter(a -> a.getDataset().getId().equals(dataset.getId()))
@@ -560,6 +568,7 @@ public class DatasetController {
             @RequestParam(value = "project_id", required = false) String projectId) {
         try {
             Users user = resolveUser(userId);
+            requireProjectAccess(projectId, userId, AccessLevel.EDIT);
 
             if (file.isEmpty()) {
                 return ResponseEntity.badRequest().body(Map.of("error", "File is empty"));
@@ -970,10 +979,41 @@ public class DatasetController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
     }
 
+    /** A dataset is content inside a shared Sketch (a Graph-type project), not a peer
+     * resource of its own -- access is governed by the project's sharing, exactly like
+     * a slide/shape is governed by its illustration's sharing, not by who happens to have
+     * created the dataset row. Falls back to strict ownership only for the (should-not-
+     * normally-happen) case of a dataset never associated with any project. */
+    private void requireDatasetAccess(Dataset dataset, String userId, AccessLevel minLevel) {
+        String projectId = dataset.getProjectId();
+        if (projectId != null && !projectId.isBlank()) {
+            accessControlService.requireAccess(ResourceType.SKETCH, projectId, userId, minLevel);
+            return;
+        }
+        if (!dataset.getOwner().getId().equals(userId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+        }
+    }
+
+    private void requireProjectAccess(String projectId, String userId, AccessLevel minLevel) {
+        if (projectId == null || projectId.isBlank()) {
+            return;
+        }
+        accessControlService.requireAccess(ResourceType.SKETCH, projectId, userId, minLevel);
+    }
+
     private Dataset resolveDataset(String id, Users owner) {
-        return datasetRepository.findById(id)
-                .filter(d -> d.getOwner().getId().equals(owner.getId()))
+        Dataset dataset = datasetRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Dataset not found or access denied"));
+        requireDatasetAccess(dataset, owner.getId(), AccessLevel.VIEW);
+        return dataset;
+    }
+
+    private Dataset resolveDatasetForAccess(String id, String userId, AccessLevel minLevel) {
+        Dataset dataset = datasetRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Dataset not found or access denied"));
+        requireDatasetAccess(dataset, userId, minLevel);
+        return dataset;
     }
 
     private Map<String, Object> parseDatasetToMap(Dataset d) throws Exception {

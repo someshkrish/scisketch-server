@@ -74,4 +74,40 @@ class FileServiceTest {
                 () -> fileService.requireOwned("missing", "user-1"));
         assertEquals(HttpStatus.NOT_FOUND, ex.getStatusCode());
     }
+
+    // ---- requireOwnedByKey: same ownership rules, looked up by bucket+key instead of id -----
+
+    @Test
+    void requireOwnedByKeyAllowsOwnerToAccessTheirOwnFile() {
+        when(fileAssetRepository.findByBucketAndPath("protein-assets", "graphs/x.png"))
+                .thenReturn(Optional.of(fileOwnedBy("user-1", false)));
+        FileAsset result = fileService.requireOwnedByKey("protein-assets", "graphs/x.png", "user-1");
+        assertEquals("file-1", result.getId());
+    }
+
+    @Test
+    void requireOwnedByKeyDeniesCrossTenantAccess() {
+        when(fileAssetRepository.findByBucketAndPath("protein-assets", "graphs/x.png"))
+                .thenReturn(Optional.of(fileOwnedBy("user-1", false)));
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> fileService.requireOwnedByKey("protein-assets", "graphs/x.png", "user-2"));
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+    }
+
+    @Test
+    void requireOwnedByKeyAllowsAnyAuthenticatedUserToAccessPublicFile() {
+        when(fileAssetRepository.findByBucketAndPath("protein-assets", "graphs/x.png"))
+                .thenReturn(Optional.of(fileOwnedBy("user-1", true)));
+        FileAsset result = fileService.requireOwnedByKey("protein-assets", "graphs/x.png", "user-2");
+        assertEquals("file-1", result.getId());
+    }
+
+    @Test
+    void requireOwnedByKeyThrowsNotFoundForUnregisteredKey() {
+        when(fileAssetRepository.findByBucketAndPath("protein-assets", "graphs/never-registered.png"))
+                .thenReturn(Optional.empty());
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> fileService.requireOwnedByKey("protein-assets", "graphs/never-registered.png", "user-1"));
+        assertEquals(HttpStatus.NOT_FOUND, ex.getStatusCode());
+    }
 }

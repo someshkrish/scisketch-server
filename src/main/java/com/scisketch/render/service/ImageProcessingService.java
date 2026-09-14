@@ -4,6 +4,7 @@ import com.scisketch.render.modal.FileCategory;
 import com.scisketch.render.modal.ProcessingStatus;
 import com.scisketch.render.modal.ProteinRecent;
 import com.scisketch.render.repository.ProteinRecentRepository;
+import com.scisketch.render.security.ServiceIdentityTokenService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -21,21 +22,23 @@ public class ImageProcessingService {
     private final RestTemplate restTemplate;
     private final ProteinRecentRepository repository;
     private final FileService fileService;
+    private final ServiceIdentityTokenService tokenService;
 
     @Value("${scisketch.utils.url:http://localhost:5001}")
     private String utilsUrl;
 
-    @Value("${scisketch.utils.token:secret_token}")
-    private String utilsToken;
+    @Value("${platform.spring-service.secret}")
+    private String springServiceSecret;
 
     @Value("${s3.bucket:protein-assets}")
     private String bucket;
 
     public ImageProcessingService(RestTemplate restTemplate, ProteinRecentRepository repository,
-            FileService fileService) {
+            FileService fileService, ServiceIdentityTokenService tokenService) {
         this.restTemplate = restTemplate;
         this.repository = repository;
         this.fileService = fileService;
+        this.tokenService = tokenService;
     }
 
     @Async
@@ -56,7 +59,7 @@ public class ImageProcessingService {
 
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
-            headers.set("x-internal-token", utilsToken);
+            headers.set("x-internal-service-token", tokenService.issue(springServiceSecret, "scisketch-server"));
 
             @SuppressWarnings("unchecked")
             Map<String, Object> response = restTemplate.postForObject(

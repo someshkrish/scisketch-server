@@ -33,10 +33,11 @@ public record Entitlement(
     }
 
     /**
-     * An ADMIN, per Salt's 2026-08-18 call: no tier ceiling, no watermark,
-     * every feature. Note the plan code is reported as ADMIN rather than
-     * whatever row the account happens to sit on — the bypass is a
-     * property of the role, not of plan data, and the DTO should say so.
+     * Org staff, per Salt's 2026-08-18 call (originally platform ADMIN, now
+     * org-scoped OrgStaff — see EntitlementService): no tier ceiling, no
+     * watermark, every feature. Note the plan code is reported as ADMIN rather
+     * than whatever the org's actual plan is — the bypass is a property of
+     * staff status, not of plan data, and the DTO should say so.
      */
     public static Entitlement unlimited() {
         return new Entitlement("ADMIN", "Admin (unrestricted)", MAX_SUPPORTED_DPI, false, Set.of(ALL_FEATURES));

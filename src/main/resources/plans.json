@@ -1,0 +1,24 @@
+[
+  {
+    "code": "FREE",
+    "name": "Free",
+    "maxExportDpi": 150,
+    "watermarkExports": true,
+    "features": [],
+    "priceMonthly": 0,
+    "priceAnnual": 0,
+    "storageQuotaGb": 5,
+    "defaultSeats": 2
+  },
+  {
+    "code": "PRO",
+    "name": "Pro",
+    "maxExportDpi": 600,
+    "watermarkExports": false,
+    "features": ["export-pptx"],
+    "priceMonthly": 0,
+    "priceAnnual": 0,
+    "storageQuotaGb": 100,
+    "defaultSeats": 5
+  }
+]

@@ -25,14 +25,11 @@ public class SecretStrengthValidator {
 
     private final Environment environment;
 
-    @Value("${export.callback.token:}")
-    private String callbackToken;
+    @Value("${platform.spring-service.secret:}")
+    private String springServiceSecret;
 
-    @Value("${export.microservice.token:}")
-    private String nodeToken;
-
-    @Value("${scisketch.utils.token:}")
-    private String utilsToken;
+    @Value("${platform.platform-service.secret:}")
+    private String platformServiceSecret;
 
     public SecretStrengthValidator(Environment environment) {
         this.environment = environment;
@@ -43,9 +40,8 @@ public class SecretStrengthValidator {
         boolean isProd = List.of(environment.getActiveProfiles()).contains("prod");
 
         Map<String, String> tokens = Map.of(
-                "export.callback.token", callbackToken,
-                "export.microservice.token", nodeToken,
-                "scisketch.utils.token", utilsToken);
+                "platform.spring-service.secret", springServiceSecret,
+                "platform.platform-service.secret", platformServiceSecret);
 
         for (Map.Entry<String, String> entry : tokens.entrySet()) {
             checkToken(entry.getKey(), entry.getValue(), isProd);

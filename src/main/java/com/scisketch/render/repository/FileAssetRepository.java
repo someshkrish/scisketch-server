@@ -8,6 +8,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
+import java.util.Optional;
 
 @Repository
 public interface FileAssetRepository extends JpaRepository<FileAsset, String> {
@@ -22,7 +23,19 @@ public interface FileAssetRepository extends JpaRepository<FileAsset, String> {
     List<CategoryUsageRow> sumSizeByCategory(@Param("userId") String userId,
             @Param("excludedCategories") List<FileCategory> excludedCategories);
 
+    /** Total storage across a set of users (an org's active members), excluding
+     * the same categories the per-user usage breakdown excludes -- backs
+     * OrganizationController's Plan.storageUsedGb. */
+    @Query("SELECT COALESCE(SUM(f.sizeMb), 0) FROM FileAsset f " +
+           "WHERE f.user.id IN (:userIds) AND f.category NOT IN (:excludedCategories)")
+    double sumSizeMbForUsers(@Param("userIds") List<String> userIds,
+            @Param("excludedCategories") List<FileCategory> excludedCategories);
+
     List<FileAsset> findByCategoryOrderByCreatedAtDesc(FileCategory category);
 
     List<FileAsset> findByUser_IdAndCategoryOrderByCreatedAtDesc(String userId, FileCategory category);
+
+    /** Looks up a FileAsset by its actual storage location rather than its id -- backs
+     * FileService.requireOwnedByKey, for callers that only have a raw bucket+key pair. */
+    Optional<FileAsset> findByBucketAndPath(String bucket, String path);
 }

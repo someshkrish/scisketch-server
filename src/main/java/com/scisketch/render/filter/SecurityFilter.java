@@ -1,6 +1,7 @@
 package com.scisketch.render.filter;
 
 import com.scisketch.render.modal.Users;
+import com.scisketch.render.repository.OrgStaffRepository;
 import com.scisketch.render.repository.UsersRepository;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -39,10 +40,12 @@ public class SecurityFilter extends OncePerRequestFilter {
 
     private final JwtDecoder jwtDecoder;
     private final UsersRepository usersRepository;
+    private final OrgStaffRepository orgStaffRepository;
 
-    public SecurityFilter(JwtDecoder jwtDecoder, UsersRepository usersRepository) {
+    public SecurityFilter(JwtDecoder jwtDecoder, UsersRepository usersRepository, OrgStaffRepository orgStaffRepository) {
         this.jwtDecoder = jwtDecoder;
         this.usersRepository = usersRepository;
+        this.orgStaffRepository = orgStaffRepository;
     }
 
     @Override
@@ -73,7 +76,7 @@ public class SecurityFilter extends OncePerRequestFilter {
                 UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
                         userId,
                         null,
-                        List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name())));
+                        authoritiesFor(user, jwt));
                 authentication.setDetails(jwt.getClaims());
                 SecurityContextHolder.getContext().setAuthentication(authentication);
                 filterChain.doFilter(request, response);
@@ -86,6 +89,28 @@ public class SecurityFilter extends OncePerRequestFilter {
         } finally {
             SecurityContextHolder.clearContext();
         }
+    }
+
+    /**
+     * ROLE_USER always; ROLE_ADMIN iff the caller has an OrgStaff row for their
+     * currently active org — replaces the old platform-wide UserRole.ADMIN.
+     * Staff status is scoped to one org, resolved against activeOrgId (the JWT
+     * claim if present, else the user's lastActiveOrgId for tokens issued before
+     * that claim existed), not global. SecurityConfig's `.hasRole("ADMIN")` rule
+     * needs no change since the authority name is unchanged.
+     */
+    private List<SimpleGrantedAuthority> authoritiesFor(Users user, Jwt jwt) {
+        String activeOrgId = jwt.getClaimAsString("activeOrgId");
+        if (activeOrgId == null && user.getLastActiveOrg() != null) {
+            activeOrgId = user.getLastActiveOrg().getId();
+        }
+
+        List<SimpleGrantedAuthority> authorities = new java.util.ArrayList<>();
+        authorities.add(new SimpleGrantedAuthority("ROLE_USER"));
+        if (activeOrgId != null && orgStaffRepository.existsByOrg_IdAndUser_Id(activeOrgId, user.getId())) {
+            authorities.add(new SimpleGrantedAuthority("ROLE_ADMIN"));
+        }
+        return authorities;
     }
 
     private Integer readSessionVersion(Jwt jwt) {

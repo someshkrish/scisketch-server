@@ -6,6 +6,7 @@ import com.scisketch.render.modal.ProcessingStatus;
 import com.scisketch.render.modal.ProteinRecent;
 import com.scisketch.render.modal.Users;
 import com.scisketch.render.repository.ProteinRecentRepository;
+import com.scisketch.render.security.ServiceIdentityTokenService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpEntity;
@@ -45,9 +46,9 @@ class ImageProcessingServiceTest {
         restTemplate = mock(RestTemplate.class);
         repository = mock(ProteinRecentRepository.class);
         fileService = mock(FileService.class);
-        service = new ImageProcessingService(restTemplate, repository, fileService);
+        service = new ImageProcessingService(restTemplate, repository, fileService, new ServiceIdentityTokenService());
         ReflectionTestUtils.setField(service, "utilsUrl", "http://scisketch-platform:8100");
-        ReflectionTestUtils.setField(service, "utilsToken", "test-token");
+        ReflectionTestUtils.setField(service, "springServiceSecret", "test-spring-service-secret");
         ReflectionTestUtils.setField(service, "bucket", "protein-assets");
         when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
     }

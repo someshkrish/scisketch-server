@@ -11,6 +11,7 @@ import com.scisketch.render.repository.PublishedSketchRepository;
 import com.scisketch.render.service.FileService;
 import com.scisketch.render.service.JobStatus;
 import com.scisketch.render.service.RemoteFileResult;
+import com.scisketch.render.security.RequireServiceCaller;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -22,8 +23,15 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.logging.Logger;
 
+/**
+ * Caller identity is authenticated by {@link com.scisketch.render.filter.InternalAuthFilter}
+ * (verifies the signed {@code x-internal-service-token}) and authorized against
+ * {@link RequireServiceCaller} below by {@link com.scisketch.render.security.RequireServiceCallerInterceptor}
+ * -- neither handler method re-checks a token itself.
+ */
 @RestController
 @RequestMapping("/internal/callbacks")
+@RequireServiceCaller("scisketch-platform")
 public class InternalCallbackController {
     private static final Logger LOGGER = Logger.getLogger(InternalCallbackController.class.getName());
 
@@ -31,9 +39,6 @@ public class InternalCallbackController {
     private final SketchRepository sketchRepository;
     private final PublishedSketchRepository publishedSketchRepository;
     private final FileService fileService;
-
-    @Value("${export.callback.token}")
-    private String callbackToken;
 
     @Value("${s3.bucket:protein-assets}")
     private String assetsBucket;
@@ -66,14 +71,7 @@ public class InternalCallbackController {
     }
 
     @PostMapping("/exports")
-    public ResponseEntity<?> handleExportCallback(
-            @RequestHeader(value = "x-internal-callback-token", required = false) String token,
-            @RequestBody Map<String, Object> payload) {
-
-        if (token == null || !token.equals(callbackToken)) {
-            LOGGER.warning("Invalid callback token provided");
-            return errorResponse(HttpStatus.UNAUTHORIZED, "Unauthorized");
-        }
+    public ResponseEntity<?> handleExportCallback(@RequestBody Map<String, Object> payload) {
 
         String jobId = (String) payload.get("jobId");
         String rawStatus = (String) payload.get("status");
@@ -148,14 +146,7 @@ public class InternalCallbackController {
     }
 
     @PostMapping("/thumbnail")
-    public ResponseEntity<?> handleThumbnailCallback(
-            @RequestHeader(value = "x-internal-callback-token", required = false) String token,
-            @RequestBody Map<String, Object> payload) {
-
-        if (token == null || !token.equals(callbackToken)) {
-            LOGGER.warning("Invalid callback token provided for thumbnail");
-            return errorResponse(HttpStatus.UNAUTHORIZED, "Unauthorized");
-        }
+    public ResponseEntity<?> handleThumbnailCallback(@RequestBody Map<String, Object> payload) {
 
         String sketchId = (String) payload.get("sketchId");
         String rawStatus = (String) payload.get("status");
