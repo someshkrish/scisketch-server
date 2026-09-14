@@ -18,6 +18,12 @@ public class Folder {
     @JoinColumn(name = "owner_user_id", nullable = false)
     private Users owner;
 
+    /** Which workspace this folder was created in -- see Sketch.org's doc for
+     * why it's stamped once at creation rather than re-derived later. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "org_id")
+    private Organization org;
+
     // Nullable: null means root-level. See AccessControlService for the ancestor
     // walk this enables (folder shares apply to every descendant folder/sketch).
     @ManyToOne(fetch = FetchType.LAZY)
@@ -70,6 +76,14 @@ public class Folder {
 
     public void setOwner(Users owner) {
         this.owner = owner;
+    }
+
+    public Organization getOrg() {
+        return org;
+    }
+
+    public void setOrg(Organization org) {
+        this.org = org;
     }
 
     public Folder getParentFolder() {

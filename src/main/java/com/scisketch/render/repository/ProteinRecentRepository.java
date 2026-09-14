@@ -15,4 +15,10 @@ public interface ProteinRecentRepository extends JpaRepository<ProteinRecent, St
 
     Page<ProteinRecent> findByUserAndSourceTypeOrderByCreatedAtDesc(Users user, SourceType sourceType,
             Pageable pageable);
+
+    /** Scoped to the active workspace -- see SketchController.listSketches' matching comment. */
+    Page<ProteinRecent> findByUserAndOrg_IdOrderByCreatedAtDesc(Users user, String orgId, Pageable pageable);
+
+    Page<ProteinRecent> findByUserAndOrg_IdAndSourceTypeOrderByCreatedAtDesc(Users user, String orgId,
+            SourceType sourceType, Pageable pageable);
 }

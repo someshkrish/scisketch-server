@@ -7,6 +7,7 @@ import com.scisketch.render.repository.OrgStaffRepository;
 import com.scisketch.render.repository.OrganizationRepository;
 import com.scisketch.render.repository.PasswordRepository;
 import com.scisketch.render.repository.UserIdentityRepository;
+import com.scisketch.render.repository.UserSessionStateRepository;
 import com.scisketch.render.repository.UsersRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -16,6 +17,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -46,14 +48,17 @@ class AuthServiceTest {
         OrgStaffRepository orgStaffRepository = mock(OrgStaffRepository.class);
         OrgMembershipRepository orgMembershipRepository = mock(OrgMembershipRepository.class);
         OrganizationRepository organizationRepository = mock(OrganizationRepository.class);
+        RevokedTokenService revokedTokenService = mock(RevokedTokenService.class);
+        UserSessionStateRepository userSessionStateRepository = mock(UserSessionStateRepository.class);
 
         when(usersRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(userIdentityRepository.findByUserOrderByCreatedAtAsc(any())).thenReturn(List.of());
-        when(jwtCookieService.createToken(any(), any())).thenReturn("token");
+        when(userSessionStateRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(jwtCookieService.createToken(any(), anyInt())).thenReturn("token");
 
         authService = new AuthService(usersRepository, passwordRepository, userIdentityRepository,
                 passwordEncoder, jwtCookieService, organizationService, orgStaffRepository,
-                orgMembershipRepository, organizationRepository);
+                orgMembershipRepository, organizationRepository, revokedTokenService, userSessionStateRepository);
     }
 
     @Test

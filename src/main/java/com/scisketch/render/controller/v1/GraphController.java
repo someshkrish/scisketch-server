@@ -141,6 +141,7 @@ public class GraphController {
             if (subDataset == null) {
                 subDataset = new SubDataset();
                 subDataset.setDataset(graph.getDataset());
+                subDataset.setOrg(graph.getDataset().getOrg());
                 subDataset.setName("SubData for " + graph.getName());
 
                 String uuid = UUID.randomUUID().toString();

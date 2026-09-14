@@ -42,6 +42,14 @@ public class FileAsset {
     @JoinColumn(name = "user_id", nullable = false)
     private Users user;
 
+    /** Which workspace this file was uploaded/generated under -- stamped once
+     * at creation by FileService from the caller's active org, the same as
+     * every other resource's `org` field (see Sketch.org's doc). This is what
+     * StorageController's per-workspace usage rollup actually sums over. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "org_id")
+    private Organization org;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
@@ -128,6 +136,14 @@ public class FileAsset {
 
     public void setUser(Users user) {
         this.user = user;
+    }
+
+    public Organization getOrg() {
+        return org;
+    }
+
+    public void setOrg(Organization org) {
+        this.org = org;
     }
 
     public LocalDateTime getCreatedAt() {

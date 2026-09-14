@@ -61,6 +61,11 @@ public class ProteinRecent {
     @JoinColumn(name = "user_id", nullable = false)
     private Users user;
 
+    /** Which workspace this render was created in -- see Sketch.org's doc. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "org_id")
+    private Organization org;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
@@ -159,6 +164,14 @@ public class ProteinRecent {
 
     public void setUser(Users user) {
         this.user = user;
+    }
+
+    public Organization getOrg() {
+        return org;
+    }
+
+    public void setOrg(Organization org) {
+        this.org = org;
     }
 
     public LocalDateTime getCreatedAt() {

@@ -17,6 +17,7 @@ import com.scisketch.render.repository.ExportJobRepository;
 import com.scisketch.render.repository.FolderRepository;
 import com.scisketch.render.repository.PublishedSketchRepository;
 import com.scisketch.render.repository.SketchMetaRepository;
+import com.scisketch.render.service.CurrentOrgResolver;
 import com.scisketch.render.service.FileService;
 import com.scisketch.render.service.ThumbnailRenderService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -62,6 +63,7 @@ public class SketchController {
     private final FileService fileService;
     private final ThumbnailRenderService thumbnailRenderService;
     private final AccessControlService accessControlService;
+    private final CurrentOrgResolver currentOrgResolver;
     private final String bucket;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -75,6 +77,7 @@ public class SketchController {
                             FileService fileService,
                             ThumbnailRenderService thumbnailRenderService,
                             AccessControlService accessControlService,
+                            CurrentOrgResolver currentOrgResolver,
                             @Value("${s3.bucket:protein-assets}") String bucket) {
         this.sketchRepository = sketchRepository;
         this.usersRepository = usersRepository;
@@ -86,6 +89,7 @@ public class SketchController {
         this.fileService = fileService;
         this.thumbnailRenderService = thumbnailRenderService;
         this.accessControlService = accessControlService;
+        this.currentOrgResolver = currentOrgResolver;
         this.bucket = bucket;
     }
 
@@ -147,8 +151,15 @@ public class SketchController {
                 sketchPage = sketchRepository.findSketchesInFolderPaged(
                         folderId, search, filterTypes, excludeTypes, types, pageable);
             } else {
-                sketchPage = sketchRepository.findSketchesPaged(
-                        user, search, null, filterTypes, excludeTypes, types, pageable);
+                // "My files" is scoped to the active workspace -- a sketch created while
+                // acting as a different org doesn't show up here until you switch back.
+                String orgId = currentOrgResolver.resolve(userId);
+                if (orgId == null) {
+                    sketchPage = Page.empty(pageable);
+                } else {
+                    sketchPage = sketchRepository.findSketchesPaged(
+                            user, orgId, search, null, filterTypes, excludeTypes, types, pageable);
+                }
             }
 
             Page<SketchDTO> dtoPage = sketchPage.map(s -> {
@@ -176,6 +187,7 @@ public class SketchController {
 
             Sketch sketch = new Sketch();
             sketch.setOwner(user);
+            sketch.setOrg(currentOrgResolver.resolveOrgEntity(userId));
             sketch.setName(name);
             sketch.setType(type);
 

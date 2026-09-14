@@ -23,12 +23,24 @@ public interface FileAssetRepository extends JpaRepository<FileAsset, String> {
     List<CategoryUsageRow> sumSizeByCategory(@Param("userId") String userId,
             @Param("excludedCategories") List<FileCategory> excludedCategories);
 
-    /** Total storage across a set of users (an org's active members), excluding
-     * the same categories the per-user usage breakdown excludes -- backs
-     * OrganizationController's Plan.storageUsedGb. */
+    /** Total storage actually CREATED IN this workspace (files.org_id, stamped once at
+     * upload time -- see FileService.registerExisting), excluding the same categories
+     * the per-user usage breakdown excludes. Backs OrganizationController's
+     * Plan.storageUsedGb. Deliberately NOT a rollup over every active member's total
+     * personal storage (the old approach) -- that double-counted anyone in more than
+     * one org, since their whole history counted against every org they belonged to
+     * at once, and undercounted nothing a member created while acting as a DIFFERENT
+     * workspace. */
     @Query("SELECT COALESCE(SUM(f.sizeMb), 0) FROM FileAsset f " +
-           "WHERE f.user.id IN (:userIds) AND f.category NOT IN (:excludedCategories)")
-    double sumSizeMbForUsers(@Param("userIds") List<String> userIds,
+           "WHERE f.org.id = :orgId AND f.category NOT IN (:excludedCategories)")
+    double sumSizeMbForOrg(@Param("orgId") String orgId,
+            @Param("excludedCategories") List<FileCategory> excludedCategories);
+
+    /** Same rollup as {@link #sumSizeMbForOrg}, broken down per category -- backs
+     * StorageController's /usage breakdown. */
+    @Query("SELECT f.category as category, COALESCE(SUM(f.sizeMb), 0) as totalMb FROM FileAsset f " +
+           "WHERE f.org.id = :orgId AND f.category NOT IN (:excludedCategories) GROUP BY f.category")
+    List<CategoryUsageRow> sumSizeByCategoryForOrg(@Param("orgId") String orgId,
             @Param("excludedCategories") List<FileCategory> excludedCategories);
 
     List<FileAsset> findByCategoryOrderByCreatedAtDesc(FileCategory category);

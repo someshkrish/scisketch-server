@@ -1,5 +1,6 @@
 package com.scisketch.render.service;
 
+import com.scisketch.render.filter.CurrentJwtContext;
 import com.scisketch.render.modal.AuthProvider;
 import com.scisketch.render.modal.MembershipStatus;
 import com.scisketch.render.modal.Organization;
@@ -10,7 +11,9 @@ import com.scisketch.render.repository.OrgMembershipRepository;
 import com.scisketch.render.repository.OrgStaffRepository;
 import com.scisketch.render.repository.OrganizationRepository;
 import com.scisketch.render.repository.PasswordRepository;
+import com.scisketch.render.modal.UserSessionState;
 import com.scisketch.render.repository.UserIdentityRepository;
+import com.scisketch.render.repository.UserSessionStateRepository;
 import com.scisketch.render.repository.UsersRepository;
 import jakarta.transaction.Transactional;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -31,6 +34,8 @@ public class AuthService {
     private final OrgStaffRepository orgStaffRepository;
     private final OrgMembershipRepository orgMembershipRepository;
     private final OrganizationRepository organizationRepository;
+    private final RevokedTokenService revokedTokenService;
+    private final UserSessionStateRepository userSessionStateRepository;
 
     public AuthService(
             UsersRepository usersRepository,
@@ -41,7 +46,9 @@ public class AuthService {
             OrganizationService organizationService,
             OrgStaffRepository orgStaffRepository,
             OrgMembershipRepository orgMembershipRepository,
-            OrganizationRepository organizationRepository) {
+            OrganizationRepository organizationRepository,
+            RevokedTokenService revokedTokenService,
+            UserSessionStateRepository userSessionStateRepository) {
         this.usersRepository = usersRepository;
         this.passwordRepository = passwordRepository;
         this.userIdentityRepository = userIdentityRepository;
@@ -51,6 +58,8 @@ public class AuthService {
         this.orgStaffRepository = orgStaffRepository;
         this.orgMembershipRepository = orgMembershipRepository;
         this.organizationRepository = organizationRepository;
+        this.revokedTokenService = revokedTokenService;
+        this.userSessionStateRepository = userSessionStateRepository;
     }
 
     @Transactional
@@ -64,6 +73,8 @@ public class AuthService {
         user.setDisplayName(blankToFallback(displayName, normalizedEmail));
         user.setEmail(normalizedEmail);
         user = usersRepository.save(user);
+
+        createSessionStateFor(user);
 
         organizationService.createHomeOrgFor(user);
         user = usersRepository.save(user);
@@ -105,6 +116,8 @@ public class AuthService {
             user.setEmail(normalizedEmail);
             user.setProfileImageUrl(avatarUrl);
             user = usersRepository.save(user);
+
+            createSessionStateFor(user);
 
             organizationService.createHomeOrgFor(user);
             user = usersRepository.save(user);
@@ -162,6 +175,13 @@ public class AuthService {
      * membership in the target org (never trusts the client's choice blindly),
      * updates lastActiveOrgId, and reissues the session cookie carrying the new
      * activeOrgId claim so the switch takes effect immediately, no re-login.
+     *
+     * Also revokes the token presented in THIS request (via RevokedTokenService,
+     * keyed on its jti — see CurrentJwtContext) so it stops working the instant
+     * it's superseded, rather than idling with a stale activeOrgId claim until
+     * its natural expiry. Deliberately per-token, not a Users.sessionVersion
+     * bump (that's logout's mechanism) — switching workspace in one tab must
+     * not force every other open tab/device to re-login.
      */
     @Transactional
     public AuthSession switchActiveOrg(String userId, String orgId) {
@@ -179,14 +199,15 @@ public class AuthService {
 
         user.setLastActiveOrg(org);
         user = usersRepository.save(user);
+        revokedTokenService.revoke(CurrentJwtContext.get());
         return issueSession(user);
     }
 
     @Transactional
     public void logout(String userId) {
-        usersRepository.findById(userId).ifPresent(user -> {
-            user.setSessionVersion(user.getSessionVersion() + 1);
-            usersRepository.save(user);
+        userSessionStateRepository.findById(userId).ifPresent(state -> {
+            state.setSessionVersion(state.getSessionVersion() + 1);
+            userSessionStateRepository.save(state);
         });
     }
 
@@ -198,14 +219,21 @@ public class AuthService {
     }
 
     private AuthSession issueSession(Users user) {
-        List<AuthProvider> providers = userIdentityRepository.findByUserOrderByCreatedAtAsc(user)
-                .stream()
-                .map(UserIdentity::getProvider)
-                .distinct()
-                .toList();
-
-        String token = jwtCookieService.createToken(user, providers);
+        int sessionVersion = userSessionStateRepository.findById(user.getId())
+                .map(UserSessionState::getSessionVersion)
+                .orElse(0);
+        String token = jwtCookieService.createToken(user, sessionVersion);
         return new AuthSession(token, buildProfile(user));
+    }
+
+    /** Every user gets exactly one of these, created alongside their Users row
+     * at signup (both paths) -- see UserSessionState's doc for why it's a
+     * separate table. */
+    private void createSessionStateFor(Users user) {
+        UserSessionState state = new UserSessionState();
+        state.setUser(user);
+        state.setSessionVersion(0);
+        userSessionStateRepository.save(state);
     }
 
     private AuthProfile buildProfile(Users user) {

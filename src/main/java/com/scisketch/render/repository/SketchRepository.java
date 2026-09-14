@@ -19,6 +19,7 @@ public interface SketchRepository extends JpaRepository<Sketch, String> {
     List<Sketch> findByFolder(Folder folder);
 
     @Query("SELECT s FROM Sketch s WHERE s.owner = :owner " +
+           "AND s.org.id = :orgId " +
            "AND (:search IS NULL OR :search = '' OR LOWER(s.name) LIKE LOWER(CONCAT('%', :search, '%'))) " +
            "AND (:folderId IS NULL OR :folderId = '' OR s.folder.id = :folderId) " +
            "AND (:filterTypes = false OR " +
@@ -26,6 +27,7 @@ public interface SketchRepository extends JpaRepository<Sketch, String> {
            "     (:excludeTypes = false AND s.type IN :types))")
     Page<Sketch> findSketchesPaged(
             @Param("owner") Users owner,
+            @Param("orgId") String orgId,
             @Param("search") String search,
             @Param("folderId") String folderId,
             @Param("filterTypes") boolean filterTypes,

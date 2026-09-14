@@ -5,6 +5,7 @@ import com.scisketch.render.access.AccessLevel;
 import com.scisketch.render.access.ResourceType;
 import com.scisketch.render.modal.*;
 import com.scisketch.render.repository.*;
+import com.scisketch.render.service.CurrentOrgResolver;
 import com.scisketch.render.service.FileService;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -49,6 +50,7 @@ public class DatasetController {
     private final SheetColumnTypeRepository sheetColumnTypeRepository;
     private final FileService fileService;
     private final AccessControlService accessControlService;
+    private final CurrentOrgResolver currentOrgResolver;
     private final String bucket;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -64,6 +66,7 @@ public class DatasetController {
                              SheetColumnTypeRepository sheetColumnTypeRepository,
                              FileService fileService,
                              AccessControlService accessControlService,
+                             CurrentOrgResolver currentOrgResolver,
                              @Value("${s3.bucket:protein-assets}") String bucket) {
         this.datasetRepository = datasetRepository;
         this.analysisRepository = analysisRepository;
@@ -77,6 +80,7 @@ public class DatasetController {
         this.sheetColumnTypeRepository = sheetColumnTypeRepository;
         this.fileService = fileService;
         this.accessControlService = accessControlService;
+        this.currentOrgResolver = currentOrgResolver;
         this.bucket = bucket;
     }
 
@@ -84,7 +88,9 @@ public class DatasetController {
     public ResponseEntity<?> listDatasets(@AuthenticationPrincipal String userId) {
         try {
             Users user = resolveUser(userId);
-            List<Dataset> datasets = datasetRepository.findByOwnerOrderByCreatedAtDesc(user);
+            String orgId = currentOrgResolver.resolve(userId);
+            List<Dataset> datasets = orgId == null ? List.of()
+                    : datasetRepository.findByOwnerAndOrg_IdOrderByCreatedAtDesc(user, orgId);
             List<Map<String, Object>> response = new ArrayList<>();
             for (Dataset d : datasets) {
                 response.add(parseDatasetToMap(d));
@@ -160,6 +166,7 @@ public class DatasetController {
 
             Dataset dataset = new Dataset();
             dataset.setOwner(user);
+            dataset.setOrg(currentOrgResolver.resolveOrgEntity(userId));
             dataset.setName(name);
             dataset.setProjectId(projectId);
             dataset.setFile(file);
@@ -762,6 +769,7 @@ public class DatasetController {
 
         Dataset dataset = new Dataset();
         dataset.setOwner(user);
+        dataset.setOrg(currentOrgResolver.resolveOrgEntity(userId));
         dataset.setName(sheetName);
         dataset.setProjectId(projectId);
         dataset.setFile(file);
@@ -826,6 +834,7 @@ public class DatasetController {
                 if (subDataset == null) {
                     subDataset = new SubDataset();
                     subDataset.setDataset(dataset);
+                    subDataset.setOrg(dataset.getOrg());
                     subDataset.setName(subdatasetName);
                     subDataset.setTableFormat((String) item.get("tableFormat"));
                     subDataset.setInternal(true);
@@ -883,6 +892,7 @@ public class DatasetController {
                             graph = new Graph();
                             graph.setId(graphId);
                             graph.setDataset(dataset);
+                            graph.setOrg(dataset.getOrg());
                         }
                         graph.setSubDataset(subDataset);
                         graph.setName((String) gMap.get("name"));

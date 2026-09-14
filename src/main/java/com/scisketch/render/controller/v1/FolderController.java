@@ -11,6 +11,7 @@ import com.scisketch.render.modal.Users;
 import com.scisketch.render.repository.FolderRepository;
 import com.scisketch.render.repository.SketchRepository;
 import com.scisketch.render.repository.UsersRepository;
+import com.scisketch.render.service.CurrentOrgResolver;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -31,22 +32,29 @@ public class FolderController {
     private final UsersRepository usersRepository;
     private final SketchRepository sketchRepository;
     private final AccessControlService accessControlService;
+    private final CurrentOrgResolver currentOrgResolver;
 
     public FolderController(FolderRepository folderRepository,
                             UsersRepository usersRepository,
                             SketchRepository sketchRepository,
-                            AccessControlService accessControlService) {
+                            AccessControlService accessControlService,
+                            CurrentOrgResolver currentOrgResolver) {
         this.folderRepository = folderRepository;
         this.usersRepository = usersRepository;
         this.sketchRepository = sketchRepository;
         this.accessControlService = accessControlService;
+        this.currentOrgResolver = currentOrgResolver;
     }
 
     @GetMapping("/folders")
     public ResponseEntity<?> listFolders(@AuthenticationPrincipal String userId) {
         try {
             Users user = resolveUser(userId);
-            List<Folder> folders = folderRepository.findByOwnerOrderByUpdatedAtDesc(user);
+            // Scoped to the active workspace -- see SketchController.listSketches' matching comment.
+            String orgId = currentOrgResolver.resolve(userId);
+            List<Folder> folders = orgId == null
+                    ? List.of()
+                    : folderRepository.findByOwnerAndOrg_IdOrderByUpdatedAtDesc(user, orgId);
             List<FolderDTO> dtos = folders.stream()
                     .map(FolderDTO::from)
                     .toList();
@@ -98,6 +106,7 @@ public class FolderController {
             Folder folder = new Folder();
             folder.setName(name.trim());
             folder.setOwner(user);
+            folder.setOrg(currentOrgResolver.resolveOrgEntity(userId));
 
             folder = folderRepository.save(folder);
             return ResponseEntity.ok(FolderDTO.from(folder));

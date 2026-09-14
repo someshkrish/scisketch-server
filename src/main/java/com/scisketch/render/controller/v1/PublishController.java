@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.scisketch.render.modal.*;
 import com.scisketch.render.repository.*;
+import com.scisketch.render.service.CurrentOrgResolver;
 import com.scisketch.render.service.FileService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
@@ -40,6 +41,7 @@ public class PublishController {
     private final UserToPublishedSketchesMappingRepository userToPublishedSketchesMappingRepository;
     private final FileService fileService;
     private final ThumbnailRenderService thumbnailRenderService;
+    private final CurrentOrgResolver currentOrgResolver;
     private final String bucket;
 
     public PublishController(
@@ -51,6 +53,7 @@ public class PublishController {
             UserToPublishedSketchesMappingRepository userToPublishedSketchesMappingRepository,
             FileService fileService,
             ThumbnailRenderService thumbnailRenderService,
+            CurrentOrgResolver currentOrgResolver,
             @Value("${s3.bucket:protein-assets}") String bucket) {
         this.sketchRepository = sketchRepository;
         this.usersRepository = usersRepository;
@@ -60,6 +63,7 @@ public class PublishController {
         this.userToPublishedSketchesMappingRepository = userToPublishedSketchesMappingRepository;
         this.fileService = fileService;
         this.thumbnailRenderService = thumbnailRenderService;
+        this.currentOrgResolver = currentOrgResolver;
         this.bucket = bucket;
     }
 
@@ -539,6 +543,7 @@ public class PublishController {
             // 1. Create duplicate local copy of sketch
             Sketch newSketch = new Sketch();
             newSketch.setOwner(user);
+            newSketch.setOrg(currentOrgResolver.resolveOrgEntity(userId));
             newSketch.setName(ps.getName());
             newSketch.setType(ps.getType());
             newSketch = sketchRepository.save(newSketch);

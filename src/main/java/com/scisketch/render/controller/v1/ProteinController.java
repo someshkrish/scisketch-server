@@ -7,6 +7,7 @@ import com.scisketch.render.modal.ProteinRecent;
 import com.scisketch.render.modal.Users;
 import com.scisketch.render.repository.ProteinRecentRepository;
 import com.scisketch.render.repository.UsersRepository;
+import com.scisketch.render.service.CurrentOrgResolver;
 import com.scisketch.render.service.ImageProcessingService;
 import com.scisketch.render.service.FileService;
 import com.scisketch.render.service.PdbMetadataService;
@@ -34,17 +35,20 @@ public class ProteinController {
     private final FileService fileService;
     private final ImageProcessingService imageProcessingService;
     private final PdbMetadataService pdbMetadataService;
+    private final CurrentOrgResolver currentOrgResolver;
 
     public ProteinController(ProteinRecentRepository proteinRecentRepository,
             UsersRepository usersRepository,
             FileService fileService,
             ImageProcessingService imageProcessingService,
-            PdbMetadataService pdbMetadataService) {
+            PdbMetadataService pdbMetadataService,
+            CurrentOrgResolver currentOrgResolver) {
         this.proteinRecentRepository = proteinRecentRepository;
         this.usersRepository = usersRepository;
         this.fileService = fileService;
         this.imageProcessingService = imageProcessingService;
         this.pdbMetadataService = pdbMetadataService;
+        this.currentOrgResolver = currentOrgResolver;
     }
 
     @PostMapping("/recent")
@@ -84,6 +88,7 @@ public class ProteinController {
             } else {
                 recent = new ProteinRecent();
                 recent.setUser(user);
+                recent.setOrg(currentOrgResolver.resolveOrgEntity(userId));
             }
 
             // Always update these if provided (useful for correcting metadata on update)
@@ -206,10 +211,14 @@ public class ProteinController {
                         "User not found"));
 
         Pageable pageable = PageRequest.of(page, size);
-        if (sourceType != null) {
-            return ResponseEntity.ok(
-                    proteinRecentRepository.findByUserAndSourceTypeOrderByCreatedAtDesc(user, sourceType, pageable));
+        String orgId = currentOrgResolver.resolve(userId);
+        if (orgId == null) {
+            return ResponseEntity.ok(Page.empty(pageable));
         }
-        return ResponseEntity.ok(proteinRecentRepository.findByUserOrderByCreatedAtDesc(user, pageable));
+        if (sourceType != null) {
+            return ResponseEntity.ok(proteinRecentRepository
+                    .findByUserAndOrg_IdAndSourceTypeOrderByCreatedAtDesc(user, orgId, sourceType, pageable));
+        }
+        return ResponseEntity.ok(proteinRecentRepository.findByUserAndOrg_IdOrderByCreatedAtDesc(user, orgId, pageable));
     }
 }

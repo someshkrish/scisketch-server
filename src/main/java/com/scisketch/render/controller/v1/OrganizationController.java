@@ -223,10 +223,10 @@ public class OrganizationController {
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Unknown plan"));
 
             long seatsUsed = orgMembershipRepository.countByOrg_IdAndStatus(orgId, MembershipStatus.ACTIVE);
-            List<String> memberIds = orgMembershipRepository.findByOrg_IdAndStatus(orgId, MembershipStatus.ACTIVE)
-                    .stream().map(m -> m.getUser().getId()).toList();
-            double storageUsedMb = memberIds.isEmpty() ? 0.0
-                    : fileAssetRepository.sumSizeMbForUsers(memberIds, STORAGE_EXCLUDED_CATEGORIES);
+            // What was actually CREATED in this workspace (files.org_id), not a rollup
+            // of every member's total personal storage -- see FileAssetRepository's
+            // sumSizeMbForOrg doc for why that would double/under-count.
+            double storageUsedMb = fileAssetRepository.sumSizeMbForOrg(orgId, STORAGE_EXCLUDED_CATEGORIES);
 
             Map<String, Object> dto = new HashMap<>();
             dto.put("planId", plan.code());

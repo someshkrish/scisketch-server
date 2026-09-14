@@ -33,6 +33,14 @@ public class Dataset {
     @JoinColumn(name = "owner_user_id", nullable = false)
     private Users owner;
 
+    /** Which workspace this dataset was created in -- see Sketch.org's doc for
+     * why it's stamped once at creation rather than re-derived later. Graphs
+     * and sub-datasets under it inherit the same value, stamped at their own
+     * creation from this dataset's org rather than joined through it. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "org_id")
+    private Organization org;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
@@ -111,6 +119,14 @@ public class Dataset {
 
     public void setOwner(Users owner) {
         this.owner = owner;
+    }
+
+    public Organization getOrg() {
+        return org;
+    }
+
+    public void setOrg(Organization org) {
+        this.org = org;
     }
 
     public LocalDateTime getCreatedAt() {

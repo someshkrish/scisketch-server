@@ -250,7 +250,7 @@ class OrganizationControllerTest {
         when(orgMembershipRepository.countByOrg_IdAndStatus("acme", MembershipStatus.ACTIVE)).thenReturn(3L);
         OrgMembership m = membership(acme, user("u1", "Ada", "ada@example.com"), true, MembershipRole.OWNER);
         when(orgMembershipRepository.findByOrg_IdAndStatus("acme", MembershipStatus.ACTIVE)).thenReturn(List.of(m));
-        when(fileAssetRepository.sumSizeMbForUsers(anyList(), anyList())).thenReturn(2048.0);
+        when(fileAssetRepository.sumSizeMbForOrg(eq("acme"), anyList())).thenReturn(2048.0);
 
         ResponseEntity<?> resp = controller.getPlan("u1", "acme");
 

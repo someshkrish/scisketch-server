@@ -19,6 +19,11 @@ public class SubDataset {
     @JoinColumn(name = "dataset_id", nullable = false)
     private Dataset dataset;
 
+    /** Mirrors dataset.org at creation -- see Sketch.org's doc. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "org_id")
+    private Organization org;
+
     @Column(nullable = false, length = 255)
     private String name;
 
@@ -74,6 +79,14 @@ public class SubDataset {
 
     public void setDataset(Dataset dataset) {
         this.dataset = dataset;
+    }
+
+    public Organization getOrg() {
+        return org;
+    }
+
+    public void setOrg(Organization org) {
+        this.org = org;
     }
 
     public String getName() {

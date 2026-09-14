@@ -23,6 +23,11 @@ public class Graph {
     @JoinColumn(name = "sub_dataset_id")
     private SubDataset subDataset;
 
+    /** Mirrors dataset.org at creation -- see Sketch.org's doc. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "org_id")
+    private Organization org;
+
     @Column(nullable = false, length = 255)
     private String name;
 
@@ -86,6 +91,14 @@ public class Graph {
 
     public void setSubDataset(SubDataset subDataset) {
         this.subDataset = subDataset;
+    }
+
+    public Organization getOrg() {
+        return org;
+    }
+
+    public void setOrg(Organization org) {
+        this.org = org;
     }
 
     public String getName() {

@@ -820,8 +820,7 @@ class AccessControlServiceTest {
         Sketch shared = sketch("s1", owner, null);
         SketchShare orgShare = new SketchShare();
         orgShare.setSketch(shared);
-        when(orgMembershipRepository.findByUser_IdAndStatus("bob", MembershipStatus.ACTIVE))
-                .thenReturn(List.of(membership(acme, user("bob"))));
+        when(currentOrgResolver.resolve("bob")).thenReturn("acme");
         when(folderShareRepository.findBySharedWithUser_IdAndRevokedAtIsNull("bob")).thenReturn(List.of());
         when(folderShareRepository.findBySharedWithOrg_IdInAndRevokedAtIsNull(List.of("acme"))).thenReturn(List.of());
         when(sketchShareRepository.findBySharedWithUser_IdAndRevokedAtIsNull("bob")).thenReturn(List.of());
@@ -895,8 +894,7 @@ class AccessControlServiceTest {
         Folder f = folder("f1", owner, null);
         FolderShare directShare = folderShare("fs1", f, user("bob"), null, SharePermission.VIEW, null);
         FolderShare orgShare = folderShare("fs2", f, null, acme, SharePermission.EDIT, null);
-        when(orgMembershipRepository.findByUser_IdAndStatus("bob", MembershipStatus.ACTIVE))
-                .thenReturn(List.of(membership(acme, user("bob"))));
+        when(currentOrgResolver.resolve("bob")).thenReturn("acme");
         when(folderShareRepository.findBySharedWithUser_IdAndRevokedAtIsNull("bob")).thenReturn(List.of(directShare));
         when(folderShareRepository.findBySharedWithOrg_IdInAndRevokedAtIsNull(List.of("acme"))).thenReturn(List.of(orgShare));
 

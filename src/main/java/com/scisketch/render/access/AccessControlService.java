@@ -643,22 +643,26 @@ public class AccessControlService {
 
     // ---- "Shared with me" ------------------------------------------------------
 
-    /** Sketches shared with the caller -- directly, via an org they're an active
-     * member of, or inherited from a shared folder (including that folder's
-     * descendants) -- excluding anything they own themselves (that's "My files").
-     * Folder depth is expected shallow, so descendants are found with a plain
-     * breadth-first widen over parentFolder, same "simpler and equally correct at
-     * this scale" tradeoff as the ancestor walk above, not a recursive CTE. */
+    /** Sketches shared with the caller -- directly (workspace-independent, since a
+     * direct share is a relationship between two people, not tied to whichever
+     * workspace either of them happens to be viewing from), via an org-wide share
+     * on the caller's SINGLE currently active workspace only (not every org they
+     * belong to -- an org-wide share is scoped to that org's content, so it should
+     * only surface while actually viewing that workspace), or inherited from a
+     * shared folder (including that folder's descendants) -- excluding anything
+     * they own themselves (that's "My files"). Folder depth is expected shallow,
+     * so descendants are found with a plain breadth-first widen over parentFolder,
+     * same "simpler and equally correct at this scale" tradeoff as the ancestor
+     * walk above, not a recursive CTE. */
     public Page<Sketch> listSharedWithMe(String userId, String search, Pageable pageable) {
-        List<String> activeOrgIds = orgMembershipRepository.findByUser_IdAndStatus(userId, MembershipStatus.ACTIVE)
-                .stream().map(m -> m.getOrg().getId()).toList();
+        String activeOrgId = currentOrgResolver.resolve(userId);
 
         Set<String> directFolderIds = new HashSet<>();
         for (FolderShare s : folderShareRepository.findBySharedWithUser_IdAndRevokedAtIsNull(userId)) {
             directFolderIds.add(s.getFolder().getId());
         }
-        if (!activeOrgIds.isEmpty()) {
-            for (FolderShare s : folderShareRepository.findBySharedWithOrg_IdInAndRevokedAtIsNull(activeOrgIds)) {
+        if (activeOrgId != null) {
+            for (FolderShare s : folderShareRepository.findBySharedWithOrg_IdInAndRevokedAtIsNull(List.of(activeOrgId))) {
                 directFolderIds.add(s.getFolder().getId());
             }
         }
@@ -668,8 +672,8 @@ public class AccessControlService {
         for (SketchShare s : sketchShareRepository.findBySharedWithUser_IdAndRevokedAtIsNull(userId)) {
             sketchIds.add(s.getSketch().getId());
         }
-        if (!activeOrgIds.isEmpty()) {
-            for (SketchShare s : sketchShareRepository.findBySharedWithOrg_IdInAndRevokedAtIsNull(activeOrgIds)) {
+        if (activeOrgId != null) {
+            for (SketchShare s : sketchShareRepository.findBySharedWithOrg_IdInAndRevokedAtIsNull(List.of(activeOrgId))) {
                 sketchIds.add(s.getSketch().getId());
             }
         }
@@ -690,17 +694,18 @@ public class AccessControlService {
      * me"; a folder reached only by inheritance from an ancestor isn't its own
      * node). One row per distinct folder even if both a direct user-share and an
      * org-share resolve to it -- either share is equally valid as "why you can see
-     * this," so the first one found is kept. */
+     * this," so the first one found is kept. Direct shares are workspace-independent
+     * (always included); an org-wide share only counts while THAT org is the
+     * caller's single active workspace -- see listSharedWithMe's matching doc. */
     public List<FolderShare> listSharedFolders(String userId) {
-        List<String> activeOrgIds = orgMembershipRepository.findByUser_IdAndStatus(userId, MembershipStatus.ACTIVE)
-                .stream().map(m -> m.getOrg().getId()).toList();
+        String activeOrgId = currentOrgResolver.resolve(userId);
 
         Map<String, FolderShare> byFolderId = new LinkedHashMap<>();
         for (FolderShare s : folderShareRepository.findBySharedWithUser_IdAndRevokedAtIsNull(userId)) {
             byFolderId.putIfAbsent(s.getFolder().getId(), s);
         }
-        if (!activeOrgIds.isEmpty()) {
-            for (FolderShare s : folderShareRepository.findBySharedWithOrg_IdInAndRevokedAtIsNull(activeOrgIds)) {
+        if (activeOrgId != null) {
+            for (FolderShare s : folderShareRepository.findBySharedWithOrg_IdInAndRevokedAtIsNull(List.of(activeOrgId))) {
                 byFolderId.putIfAbsent(s.getFolder().getId(), s);
             }
         }

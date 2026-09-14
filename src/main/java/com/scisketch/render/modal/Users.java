@@ -38,9 +38,6 @@ public class Users {
     @Column(name = "profile_image_url")
     private String profileImageUrl;
 
-    @Column(name = "session_version", nullable = false)
-    private Integer sessionVersion = 0;
-
     // UX default for the workspace picker's next pre-selection only -- never the
     // security-relevant source of truth for "what org is this request running
     // as" (that's the activeOrgId session/JWT claim, see CurrentOrgResolver).
@@ -85,9 +82,6 @@ public class Users {
         LocalDateTime now = LocalDateTime.now();
         createdAt = now;
         updatedAt = now;
-        if (sessionVersion == null) {
-            sessionVersion = 0;
-        }
     }
 
     @PreUpdate
@@ -135,14 +129,6 @@ public class Users {
 
     public void setProfileImageUrl(String profileImageUrl) {
         this.profileImageUrl = profileImageUrl;
-    }
-
-    public Integer getSessionVersion() {
-        return sessionVersion;
-    }
-
-    public void setSessionVersion(Integer sessionVersion) {
-        this.sessionVersion = sessionVersion;
     }
 
     public Organization getLastActiveOrg() {

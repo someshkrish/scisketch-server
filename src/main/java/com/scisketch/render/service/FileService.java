@@ -1,9 +1,11 @@
 package com.scisketch.render.service;
 
+import com.scisketch.render.filter.CurrentOrgContext;
 import com.scisketch.render.modal.FileAsset;
 import com.scisketch.render.modal.FileCategory;
 import com.scisketch.render.modal.Users;
 import com.scisketch.render.repository.FileAssetRepository;
+import com.scisketch.render.repository.OrganizationRepository;
 import com.scisketch.render.security.S3KeyAccessPolicy;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -24,12 +26,14 @@ public class FileService {
     private final FileAssetRepository fileAssetRepository;
     private final S3Service s3Service;
     private final S3KeyAccessPolicy s3KeyAccessPolicy;
+    private final OrganizationRepository organizationRepository;
 
     public FileService(FileAssetRepository fileAssetRepository, S3Service s3Service,
-            S3KeyAccessPolicy s3KeyAccessPolicy) {
+            S3KeyAccessPolicy s3KeyAccessPolicy, OrganizationRepository organizationRepository) {
         this.fileAssetRepository = fileAssetRepository;
         this.s3Service = s3Service;
         this.s3KeyAccessPolicy = s3KeyAccessPolicy;
+        this.organizationRepository = organizationRepository;
     }
 
     /** First-time upload of an in-memory blob: writes the S3 object and creates a new FileAsset row. */
@@ -178,6 +182,16 @@ public class FileService {
         file.setUser(owner);
         file.setCategory(category);
         file.setPublic(makePublic);
+        // Stamped from the request's active workspace (see CurrentOrgContext) --
+        // this is what StorageController's per-workspace usage rollup sums over.
+        // Null for anything created off the request thread (an internal/async
+        // callback with no CurrentOrgContext set, e.g. an export result) rather
+        // than throwing; such files are either excluded from storage counting
+        // already (EXPORT) or inherit their org from a parent resource instead.
+        String activeOrgId = CurrentOrgContext.get();
+        if (activeOrgId != null) {
+            organizationRepository.findById(activeOrgId).ifPresent(file::setOrg);
+        }
         return fileAssetRepository.save(file);
     }
 

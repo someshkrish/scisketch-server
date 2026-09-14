@@ -1,6 +1,5 @@
 package com.scisketch.render.service;
 
-import com.scisketch.render.modal.AuthProvider;
 import com.scisketch.render.modal.Users;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseCookie;
@@ -12,8 +11,7 @@ import org.springframework.stereotype.Service;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.Collection;
-import java.util.List;
+import java.util.UUID;
 
 @Service
 public class JwtCookieService {
@@ -32,32 +30,42 @@ public class JwtCookieService {
         this.jwtEncoder = jwtEncoder;
     }
 
-    public String createToken(Users user, Collection<AuthProvider> providers) {
+    /**
+     * `sessionVersion` is taken as an explicit param, not read off {@code user} --
+     * it now lives in the separate {@code UserSessionState} table (split out of
+     * Users, see that entity's doc), and this service has no business knowing
+     * about that table. The caller (AuthService) is responsible for fetching
+     * the current value; keeps this class a pure "mint a token from these
+     * values" function.
+     */
+    public String createToken(Users user, int sessionVersion) {
         Instant now = Instant.now();
-        List<String> providerNames = providers.stream()
-                .map(Enum::name)
-                .toList();
 
+        // Payload kept deliberately minimal -- userId/email/sessionVersion/activeOrgId
+        // are the only claims anything actually reads off the decoded token
+        // (SecurityFilter); everything display-related (name, avatar, linked
+        // providers) is served from the Users entity via AuthService.buildProfile
+        // instead, never trusted from the JWT. No `sub` claim either -- it would
+        // just duplicate `userId`, and nothing (no Spring JwtAuthenticationConverter,
+        // no custom validator) reads the standard subject claim here; auth is all
+        // manual in SecurityFilter, keyed off the `userId` claim.
         JwtClaimsSet.Builder claimsBuilder = JwtClaimsSet.builder()
                 .issuer("scisketch")
                 .issuedAt(now)
                 .expiresAt(now.plus(ttlHours, ChronoUnit.HOURS))
-                .subject(user.getId())
+                // Standard "jti" claim -- gives RevokedTokenService something to key a
+                // per-token revocation row on (see its doc). Every token gets a fresh
+                // one, including a re-issue for the same user/session (switch workspace).
+                .id(UUID.randomUUID().toString())
                 .claim("userId", user.getId())
                 .claim("email", user.getEmail())
-                .claim("displayName", user.getDisplayName())
-                .claim("sessionVersion", user.getSessionVersion())
-                .claim("providers", providerNames);
+                .claim("sessionVersion", sessionVersion);
 
         // Workspace-picker context: which org this session currently acts as.
         // Refreshed here (login/signup) and by the workspace-switch endpoint;
         // read via CurrentOrgResolver, never trusted from anywhere but this claim.
         if (user.getLastActiveOrg() != null) {
             claimsBuilder.claim("activeOrgId", user.getLastActiveOrg().getId());
-        }
-
-        if (user.getProfileImageUrl() != null) {
-            claimsBuilder.claim("avatarUrl", user.getProfileImageUrl());
         }
 
         JwtClaimsSet claims = claimsBuilder.build();

@@ -50,15 +50,38 @@ class RenderApplicationTests {
     @Autowired
     private FileAssetRepository fileAssetRepository;
 
+    @Autowired
+    private UserSessionStateRepository userSessionStateRepository;
+
+    @Autowired
+    private org.springframework.transaction.PlatformTransactionManager transactionManager;
+
     @Test
     void testEndpoints() throws Exception {
-        // Create test user
+        // Create test user + its session state in ONE transaction -- outside a
+        // transaction (the default for a bare repository call), `user` goes
+        // detached the moment usersRepository.save(user) returns, and handing a
+        // detached parent to a @MapsId child's save() confuses Hibernate into
+        // re-inserting the parent too. Real callers (AuthService) never hit this
+        // since their whole flow is already one @Transactional method; this is
+        // purely a test-setup artifact of the two saves being independent calls.
         Users user = new Users();
         user.setId("test-user-id-" + UUID.randomUUID().toString().substring(0, 8));
         user.setEmail("test-" + UUID.randomUUID().toString().substring(0, 8) + "@scisketch.com");
         user.setDisplayName("Test User");
-        user.setSessionVersion(1);
-        usersRepository.save(user);
+        new org.springframework.transaction.support.TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            // Use the returned (managed) instance, not the one passed in -- `user`
+            // already has a manually-assigned, non-null id at this point, so
+            // Spring Data's save() takes the merge() path (not persist()), which
+            // returns a different managed copy and leaves `user` itself detached.
+            // Handing that stale reference to the @MapsId child below is exactly
+            // what caused the "different object, same identifier" session conflict.
+            Users managedUser = usersRepository.save(user);
+            UserSessionState sessionState = new UserSessionState();
+            sessionState.setUser(managedUser);
+            sessionState.setSessionVersion(1);
+            userSessionStateRepository.save(sessionState);
+        });
 
         // Mock JWT token decoding
         Jwt jwt = Jwt.withTokenValue("mock-token")

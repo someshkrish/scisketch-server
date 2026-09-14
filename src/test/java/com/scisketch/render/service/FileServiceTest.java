@@ -3,6 +3,7 @@ package com.scisketch.render.service;
 import com.scisketch.render.modal.FileAsset;
 import com.scisketch.render.modal.Users;
 import com.scisketch.render.repository.FileAssetRepository;
+import com.scisketch.render.repository.OrganizationRepository;
 import com.scisketch.render.security.S3KeyAccessPolicy;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,7 +32,8 @@ class FileServiceTest {
         fileAssetRepository = mock(FileAssetRepository.class);
         S3Service s3Service = mock(S3Service.class);
         S3KeyAccessPolicy s3KeyAccessPolicy = new S3KeyAccessPolicy();
-        fileService = new FileService(fileAssetRepository, s3Service, s3KeyAccessPolicy);
+        OrganizationRepository organizationRepository = mock(OrganizationRepository.class);
+        fileService = new FileService(fileAssetRepository, s3Service, s3KeyAccessPolicy, organizationRepository);
     }
 
     private static FileAsset fileOwnedBy(String userId, boolean isPublic) {

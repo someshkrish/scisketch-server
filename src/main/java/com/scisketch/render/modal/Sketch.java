@@ -21,6 +21,15 @@ public class Sketch {
     @JoinColumn(name = "owner_user_id", nullable = false)
     private Users owner;
 
+    /** Which workspace this sketch was created in -- stamped once at creation
+     * from the caller's active org (never re-derived from the owner's CURRENT
+     * active org, which can change independently). Nullable at the DB level
+     * only because ddl-auto=update can't add a NOT NULL column to an existing
+     * table (see CLAUDE.md) -- every row created going forward always has one. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "org_id")
+    private Organization org;
+
     /**
      * Project type:
      * 1 - Illustration
@@ -98,6 +107,14 @@ public class Sketch {
 
     public void setOwner(Users owner) {
         this.owner = owner;
+    }
+
+    public Organization getOrg() {
+        return org;
+    }
+
+    public void setOrg(Organization org) {
+        this.org = org;
     }
 
     public Integer getType() {

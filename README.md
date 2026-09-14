@@ -6,7 +6,7 @@ Spring Boot backend for SciSketch — a scientific illustration and protein visu
 
 ## Database ER Diagram
 
-> **Tables** (35): `users`, `password_credentials`, `user_identities`, `organizations`, `org_memberships`, `org_staff`, `org_invite_codes`, `org_join_requests`, `notifications`, `files`, `folders`, `folder_shares`, `sketch_shares`, `resource_share_links`, `sketches`, `sketch_meta`, `published_sketches`, `published_sketch_meta`, `published_sketch_metrics`, `user_published_sketches_mapping`, `datasets`, `sub_datasets`, `sheet_column_types`, `graphs`, `graph_configs`, `graph_filters`, `graph_style_overrides`, `analyses`, `protein_recent`, `icons`, `icon_categories`, `icon_subcategories`, `icon_tags`, `icon_parts`, `export_jobs`
+> **Tables** (37): `users`, `password_credentials`, `user_identities`, `revoked_tokens`, `user_session_state`, `organizations`, `org_memberships`, `org_staff`, `org_invite_codes`, `org_join_requests`, `notifications`, `files`, `folders`, `folder_shares`, `sketch_shares`, `resource_share_links`, `sketches`, `sketch_meta`, `published_sketches`, `published_sketch_meta`, `published_sketch_metrics`, `user_published_sketches_mapping`, `datasets`, `sub_datasets`, `sheet_column_types`, `graphs`, `graph_configs`, `graph_filters`, `graph_style_overrides`, `analyses`, `protein_recent`, `icons`, `icon_categories`, `icon_subcategories`, `icon_tags`, `icon_parts`, `export_jobs`
 > **Enums** (stored as strings via `@Enumerated(EnumType.STRING)`): `AuthProvider`, `ProcessingStatus`, `SourceType`, `SharePermission`, `MembershipRole`, `MembershipStatus`, `JoinRequestStatus`, `NotificationType`, `FileCategory`
 >
 > Only `V1`–`V13` of the schema are Flyway-managed (`src/main/resources/db/migration/`); most tables below were added since via Hibernate `ddl-auto=update` in dev and have no migration file yet — see the root `CLAUDE.md` note on Flyway (prod) vs `ddl-auto=update` (dev). The diagram below reflects the actual current schema, grouped by domain to stay readable; cross-domain relationships are called out under each group and in "Cross-domain relationships" at the end.
@@ -22,7 +22,6 @@ erDiagram
         VARCHAR(255)      profile_image_url
         VARCHAR(255)      title
         VARCHAR(255)      institution
-        INT               session_version    "NOT NULL, default 0"
         VARCHAR(36)       last_active_org_id FK "→ organizations.id, nullable — UX default only for the workspace picker, never the security source of truth for 'active org'"
         DATETIME          created_at         "NOT NULL"
         DATETIME          updated_at         "NOT NULL"
@@ -47,9 +46,23 @@ erDiagram
         DATETIME          last_login_at
     }
 
+    user_session_state {
+        VARCHAR(36)       user_id         PK,FK "→ users.id, shared PK (1:1)"
+        INT               session_version "NOT NULL, default 0 — global per-user revocation counter, bumped only on logout"
+    }
+
+    revoked_tokens {
+        VARCHAR(36)       id          PK "the token's jti (UUID) — NOT a FK, just a blocklist key"
+        DATETIME          expires_at  "NOT NULL — mirrors the token's own exp, so cleanup can purge safely"
+        DATETIME          revoked_at  "NOT NULL"
+    }
+
     users ||--o| password_credentials  : "has one (optional — MANUAL auth only)"
     users ||--o{ user_identities       : "has many"
+    users ||--o| user_session_state    : "has one"
 ```
+
+`session_version` moved out of `users` into its own `user_session_state` table (mirrors `password_credentials`'s shared-PK 1:1 shape) — a coarse, blunt per-user revocation counter checked against the live DB value on every authenticated request (`SecurityFilter`), incremented only by `AuthService.logout`. `revoked_tokens` is a separate, finer-grained mechanism: a pure blocklist (only revoked tokens ever get a row, keyed on the JWT's `jti` claim) used specifically to kill one superseded token (e.g. on workspace switch) without affecting any other session for that user. `RevokedTokenCleanupService` purges expired rows hourly.
 
 ### 2. Organizations & Membership
 
@@ -140,13 +153,14 @@ erDiagram
 
 ### 3. Storage
 
-`files` is the single centralized object-storage ledger (`FileAsset` entity, see root `CLAUDE.md` convention #5) — every other domain below points into it by `fileId` instead of keeping a raw S3 key on its own row. Ownership/read access is `file.user` or `file.is_public`, not key-prefix parsing.
+`files` is the single centralized object-storage ledger (`FileAsset` entity, see root `CLAUDE.md` convention #5) — every other domain below points into it by `fileId` instead of keeping a raw S3 key on its own row. Ownership/read access is `file.user` or `file.is_public`, not key-prefix parsing. `org_id` is stamped once at creation from the caller's active workspace (`CurrentOrgContext`, via `FileService.registerExisting`, the single choke point for all file creation) and is nullable only because of the `ddl-auto=update` limitation on adding a NOT NULL column to an existing table — not by design; storage usage rollups (`/dashboard/storage`) sum by this column.
 
 ```mermaid
 erDiagram
     files {
         VARCHAR(36)       id            PK "UUID"
         VARCHAR(36)       user_id       FK "→ users.id, NOT NULL"
+        VARCHAR(36)       org_id        FK "→ organizations.id, nullable"
         VARCHAR(30)       category      "ENUM FileCategory, NOT NULL"
         VARCHAR(100)      bucket        "NOT NULL"
         VARCHAR(1000)     path          "NOT NULL"
@@ -157,14 +171,15 @@ erDiagram
         DATETIME          updated_at    "NOT NULL"
     }
 
-    users ||--o{ files : "owns many"
+    users         ||--o{ files : "owns many"
+    organizations ||--o{ files : "workspace of (optional)"
 ```
 
 Referenced (by `fileId`) from: `sketches`, `datasets`, `sub_datasets`, `graphs`, `protein_recent`, `published_sketches`, `export_jobs`, `icons` — see each domain's diagram below for the exact columns.
 
 ### 4. Folders & Sharing
 
-`folder_shares`/`sketch_shares`/`resource_share_links` all funnel through one `AccessControlService` (permission ceiling, "highest grant wins" folder inheritance, `assertSharingAllowed` external-org enforcement). Every grant now revokes any existing active share for the same target first, so raising/lowering someone's permission never leaves a duplicate active row. `derived_from_share_id` is a self-referencing lineage pointer used to cascade-revoke shares that were inherited from a parent folder share; `resource_share_links` (public/org share links) deliberately does **not** cascade-revoke on link-off.
+`folder_shares`/`sketch_shares`/`resource_share_links` all funnel through one `AccessControlService` (permission ceiling, "highest grant wins" folder inheritance, `assertSharingAllowed` external-org enforcement). Every grant now revokes any existing active share for the same target first, so raising/lowering someone's permission never leaves a duplicate active row. `derived_from_share_id` is a self-referencing lineage pointer used to cascade-revoke shares that were inherited from a parent folder share; `resource_share_links` (public/org share links) deliberately does **not** cascade-revoke on link-off. `folders.org_id` is stamped once at creation from the active workspace, nullable only for the same `ddl-auto=update` reason as `files.org_id` above — org-wide shares (`shared_with_org_id`) are resolved against the *sharer's* single active org (`CurrentOrgResolver`), not every org the owning folder happens to be scoped to.
 
 ```mermaid
 erDiagram
@@ -173,6 +188,7 @@ erDiagram
         VARCHAR(255)      name              "NOT NULL"
         VARCHAR(36)       owner_user_id     FK "→ users.id, NOT NULL"
         VARCHAR(36)       parent_folder_id  FK "→ folders.id, self-referencing, nullable"
+        VARCHAR(36)       org_id            FK "→ organizations.id, nullable"
         DATETIME          created_at        "NOT NULL"
         DATETIME          updated_at        "NOT NULL"
     }
@@ -216,6 +232,7 @@ erDiagram
     }
 
     users   ||--o{ folders                : "owns many"
+    organizations ||--o{ folders          : "workspace of (optional)"
     folders ||--o{ folders                : "parent of (subfolders)"
     folders ||--o{ folder_shares          : "has many"
     folder_shares ||--o{ folder_shares    : "derived lineage (cascading revocation)"
@@ -227,6 +244,8 @@ erDiagram
 
 ### 5. Sketches & Publishing
 
+`sketches.org_id` is stamped once at creation from the active workspace (nullable only for the `ddl-auto=update` reason noted in §3); paginated listing (`SketchRepository.findSketchesPaged`) filters by it. `published_sketches` (the public template gallery) is deliberately NOT org-scoped.
+
 ```mermaid
 erDiagram
     sketches {
@@ -236,6 +255,7 @@ erDiagram
         INT               type               "NOT NULL — 1=Illustration, 3=Poster, 4=Graph"
         VARCHAR(36)       owner_user_id      FK "→ users.id, NOT NULL"
         VARCHAR(36)       folder_id          FK "→ folders.id, nullable"
+        VARCHAR(36)       org_id             FK "→ organizations.id, nullable"
         VARCHAR(36)       file_id            FK "→ files.id, nullable"
         VARCHAR(36)       thumbnail_file_id  FK "→ files.id, nullable"
         DATETIME          created_at         "NOT NULL"
@@ -286,6 +306,7 @@ erDiagram
     }
 
     users   ||--o{ sketches                          : "owns many"
+    organizations ||--o{ sketches                    : "workspace of (optional)"
     folders ||--o{ sketches                          : "contains many (optional)"
     sketches ||--o{ sketch_meta                      : "has many (per-slide names)"
     sketches ||--o{ published_sketches               : "published as (0..many)"
@@ -298,7 +319,7 @@ erDiagram
 
 ### 6. Datasets, Graphs & Analyses
 
-Filtering is client-side before rows go to `scisketch-utils` for plotting (root `CLAUDE.md` convention #2). Filtered graph configs create `SubData X` children under a dataset (convention #3) — `graphs.sub_dataset_id` records which sub-dataset (if any) a chart was built from. `graphs` → `graph_configs` → `graph_style_overrides` is a chain of three tables sharing one primary key (`graph_id`), each a strict 1:1 extension of the previous.
+Filtering is client-side before rows go to `scisketch-utils` for plotting (root `CLAUDE.md` convention #2). Filtered graph configs create `SubData X` children under a dataset (convention #3) — `graphs.sub_dataset_id` records which sub-dataset (if any) a chart was built from. `graphs` → `graph_configs` → `graph_style_overrides` is a chain of three tables sharing one primary key (`graph_id`), each a strict 1:1 extension of the previous. `org_id` on `datasets`/`graphs`/`sub_datasets` is stamped once at creation from the active workspace for top-level `datasets`, and copied from the parent (`graph.setOrg(dataset.getOrg())`, etc.) for `graphs`/`sub_datasets` — nullable only for the `ddl-auto=update` reason noted in §3.
 
 ```mermaid
 erDiagram
@@ -309,6 +330,7 @@ erDiagram
         VARCHAR(36)       project_id      "logical grouping id, not a DB FK"
         VARCHAR(50)       table_format
         VARCHAR(36)       owner_user_id   FK "→ users.id, NOT NULL"
+        VARCHAR(36)       org_id          FK "→ organizations.id, nullable"
         DATETIME          created_at      "NOT NULL"
         DATETIME          updated_at      "NOT NULL"
     }
@@ -320,6 +342,7 @@ erDiagram
         VARCHAR(36)       file_id       FK "→ files.id, NOT NULL"
         VARCHAR(50)       table_format
         BOOLEAN           is_internal   "NOT NULL"
+        VARCHAR(36)       org_id        FK "→ organizations.id, nullable"
         DATETIME          created_at    "NOT NULL"
         DATETIME          updated_at    "NOT NULL"
     }
@@ -338,6 +361,7 @@ erDiagram
         VARCHAR(36)       dataset_id      FK "→ datasets.id, NOT NULL"
         VARCHAR(36)       sub_dataset_id  FK "→ sub_datasets.id, nullable"
         VARCHAR(36)       image_file_id   FK "→ files.id, nullable"
+        VARCHAR(36)       org_id          FK "→ organizations.id, nullable"
         DATETIME          created_at      "NOT NULL"
         DATETIME          updated_at      "NOT NULL"
     }
@@ -396,6 +420,7 @@ erDiagram
     }
 
     users    ||--o{ datasets                : "owns many"
+    organizations ||--o{ datasets           : "workspace of (optional)"
     datasets ||--o{ sub_datasets             : "has many (cascade, orphanRemoval)"
     datasets ||--o{ graphs                   : "has many (cascade, orphanRemoval)"
     datasets ||--o{ analyses                 : "has many"
@@ -406,6 +431,8 @@ erDiagram
 ```
 
 ### 7. Protein Visualization
+
+`org_id` is stamped once at creation from the active workspace, nullable only for the `ddl-auto=update` reason noted in §3; the org-scoped recent-list finder (`ProteinRecentRepository.findByUserAndOrg_Id...`) filters by it.
 
 ```mermaid
 erDiagram
@@ -422,11 +449,13 @@ erDiagram
         VARCHAR(36)       thumbnail_file_id        FK "→ files.id, nullable"
         VARCHAR(36)       icon_file_id             FK "→ files.id, nullable"
         VARCHAR(36)       pdb_file_file_id         FK "→ files.id, nullable"
+        VARCHAR(36)       org_id                   FK "→ organizations.id, nullable"
         DATETIME          created_at               "NOT NULL"
         DATETIME          updated_at
     }
 
-    users ||--o{ protein_recent : "has many"
+    users         ||--o{ protein_recent : "has many"
+    organizations ||--o{ protein_recent : "workspace of (optional)"
 ```
 
 ### 8. Icon Library
@@ -524,7 +553,9 @@ Relationships that span two of the diagrams above (both endpoints already shown 
 |---|---|---|
 | `users` | `files` | Owns many (Storage §3) |
 | `users` | `folders`, `sketches`, `datasets`, `protein_recent`, `export_jobs`, `resource_share_links` | Owns/created many |
+| `users` | `user_session_state` | Has one — global sessionVersion revocation counter (Identity & Auth §1) |
 | `organizations` | `folder_shares`, `sketch_shares`, `resource_share_links` | Org-wide share target / link restriction |
+| `organizations` | `files`, `folders`, `sketches`, `datasets`, `graphs`, `sub_datasets`, `protein_recent` | Workspace of (optional — `org_id` stamped from the active workspace at creation, nullable only due to `ddl-auto=update`) |
 | `folders` | `sketches` | Contains many (optional — a sketch may live outside any folder) |
 | `sketches` | `sketch_shares`, `export_jobs`, `published_sketches` | Has many |
 | `files` | `sketches`, `datasets`, `sub_datasets`, `graphs`, `protein_recent`, `published_sketches`, `export_jobs`, `icons` | Backing object storage, via `fileId` |
