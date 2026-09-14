@@ -5,6 +5,7 @@ import com.scisketch.render.access.AccessLevel;
 import com.scisketch.render.access.ResourceType;
 import com.scisketch.render.modal.Folder;
 import com.scisketch.render.modal.FolderDTO;
+import com.scisketch.render.modal.FolderShare;
 import com.scisketch.render.modal.Sketch;
 import com.scisketch.render.modal.Users;
 import com.scisketch.render.repository.FolderRepository;
@@ -54,6 +55,31 @@ public class FolderController {
             throw e;
         } catch (Exception e) {
             LOGGER.severe("Failed to list folders: " + e.getMessage());
+            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    /** Backs the sidebar's "Shared with me" tree -- the folders directly shared with
+     * the caller (by name or by org), each shown as its own node exactly like an
+     * owned folder is under "Created by me". See AccessControlService.listSharedFolders. */
+    @GetMapping("/folders/shared-with-me")
+    public ResponseEntity<?> listSharedFolders(@AuthenticationPrincipal String userId) {
+        try {
+            List<FolderShare> shares = accessControlService.listSharedFolders(userId);
+            List<Map<String, Object>> dtos = shares.stream().map(share -> {
+                Folder folder = share.getFolder();
+                Map<String, Object> dto = new java.util.HashMap<>();
+                dto.put("id", folder.getId());
+                dto.put("name", folder.getName());
+                dto.put("permission", accessControlService.resolveFolderAccess(folder.getId(), userId).name());
+                dto.put("sharedBy", Map.of("name", share.getSharedBy().getDisplayName()));
+                return dto;
+            }).toList();
+            return ResponseEntity.ok(dtos);
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            LOGGER.severe("Failed to list shared folders: " + e.getMessage());
             return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
         }
     }

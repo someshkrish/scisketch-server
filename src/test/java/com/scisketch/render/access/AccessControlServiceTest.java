@@ -497,6 +497,103 @@ class AccessControlServiceTest {
         assertEquals(acme, share.getSharedWithOrg());
     }
 
+    // ---- one active share per target (raise/lower never leaves a duplicate) --------
+
+    @Test
+    void raisingAUsersPermissionRevokesTheirOldShareRowInstadOfLeavingADuplicate() {
+        Users owner = user("owner");
+        Folder f = folder("f1", owner, null);
+        FolderShare oldViewShare = folderShare("old-view", f, user("bob"), null, SharePermission.VIEW, null);
+        when(folderRepository.findById("f1")).thenReturn(Optional.of(f));
+        when(usersRepository.findById("owner")).thenReturn(Optional.of(owner));
+        when(usersRepository.findById("bob")).thenReturn(Optional.of(user("bob")));
+        when(folderShareRepository.findByFolder_IdAndSharedWithUser_IdAndRevokedAtIsNull("f1", "bob"))
+                .thenReturn(List.of(oldViewShare));
+
+        FolderShare newEditShare = service.grantFolderAccess("f1", "owner", "bob", null, SharePermission.EDIT);
+
+        assertNotNull(oldViewShare.getRevokedAt());
+        assertEquals(SharePermission.EDIT, newEditShare.getPermission());
+        assertNull(newEditShare.getRevokedAt());
+    }
+
+    @Test
+    void loweringAUsersPermissionViaAFreshGrantAlsoRevokesTheOldRow() {
+        // downgradeFolderShare (a PATCH on the same row) is the normal lowering path,
+        // but grantFolderAccess must stay safe even if a lower permission is granted
+        // fresh instead -- same "exactly one active row" invariant either direction.
+        Users owner = user("owner");
+        Folder f = folder("f1", owner, null);
+        FolderShare oldEditShare = folderShare("old-edit", f, user("bob"), null, SharePermission.EDIT, null);
+        when(folderRepository.findById("f1")).thenReturn(Optional.of(f));
+        when(usersRepository.findById("owner")).thenReturn(Optional.of(owner));
+        when(usersRepository.findById("bob")).thenReturn(Optional.of(user("bob")));
+        when(folderShareRepository.findByFolder_IdAndSharedWithUser_IdAndRevokedAtIsNull("f1", "bob"))
+                .thenReturn(List.of(oldEditShare));
+
+        FolderShare newViewShare = service.grantFolderAccess("f1", "owner", "bob", null, SharePermission.VIEW);
+
+        assertNotNull(oldEditShare.getRevokedAt());
+        assertEquals(SharePermission.VIEW, newViewShare.getPermission());
+    }
+
+    @Test
+    void reGrantingAnOrgSharesPermissionRevokesTheOldOrgShareRow() {
+        Users owner = user("owner");
+        Folder f = folder("f1", owner, null);
+        Organization acme = org("acme");
+        FolderShare oldOrgShare = folderShare("old-org", f, null, acme, SharePermission.VIEW, null);
+        when(folderRepository.findById("f1")).thenReturn(Optional.of(f));
+        when(usersRepository.findById("owner")).thenReturn(Optional.of(owner));
+        when(organizationRepository.findById("acme")).thenReturn(Optional.of(acme));
+        when(orgMembershipRepository.existsByOrg_IdAndUser_IdAndStatus("acme", "owner", MembershipStatus.ACTIVE)).thenReturn(true);
+        when(folderShareRepository.findByFolder_IdAndSharedWithOrg_IdAndRevokedAtIsNull("f1", "acme"))
+                .thenReturn(List.of(oldOrgShare));
+
+        FolderShare newOrgShare = service.grantFolderAccess("f1", "owner", null, "acme", SharePermission.EDIT);
+
+        assertNotNull(oldOrgShare.getRevokedAt());
+        assertEquals(SharePermission.EDIT, newOrgShare.getPermission());
+    }
+
+    @Test
+    void grantingToADifferentUserNeverTouchesSomeoneElsesExistingShare() {
+        Users owner = user("owner");
+        Folder f = folder("f1", owner, null);
+        FolderShare carolsShare = folderShare("carols-share", f, user("carol"), null, SharePermission.VIEW, null);
+        when(folderRepository.findById("f1")).thenReturn(Optional.of(f));
+        when(usersRepository.findById("owner")).thenReturn(Optional.of(owner));
+        when(usersRepository.findById("bob")).thenReturn(Optional.of(user("bob")));
+        // Bob has no existing share -- only Carol's (unrelated) share exists on this folder.
+        when(folderShareRepository.findByFolder_IdAndSharedWithUser_IdAndRevokedAtIsNull("f1", "bob"))
+                .thenReturn(List.of());
+
+        service.grantFolderAccess("f1", "owner", "bob", null, SharePermission.VIEW);
+
+        assertNull(carolsShare.getRevokedAt());
+    }
+
+    @Test
+    void raisingASketchSharesPermissionRevokesTheOldRowToo() {
+        Users owner = user("owner");
+        Sketch s = sketch("s1", owner, null);
+        SketchShare oldViewShare = new SketchShare();
+        oldViewShare.setId("old-view");
+        oldViewShare.setSketch(s);
+        oldViewShare.setSharedWithUser(user("bob"));
+        oldViewShare.setPermission(SharePermission.VIEW);
+        when(sketchRepository.findById("s1")).thenReturn(Optional.of(s));
+        when(usersRepository.findById("owner")).thenReturn(Optional.of(owner));
+        when(usersRepository.findById("bob")).thenReturn(Optional.of(user("bob")));
+        when(sketchShareRepository.findBySketch_IdAndSharedWithUser_IdAndRevokedAtIsNull("s1", "bob"))
+                .thenReturn(List.of(oldViewShare));
+
+        SketchShare newEditShare = service.grantSketchAccess("s1", "owner", "bob", null, SharePermission.EDIT);
+
+        assertNotNull(oldViewShare.getRevokedAt());
+        assertEquals(SharePermission.EDIT, newEditShare.getPermission());
+    }
+
     // ---- listFolderShares / listSketchShares --------------------------------
 
     @Test
@@ -757,5 +854,55 @@ class AccessControlServiceTest {
 
         ArgumentMatcher<List<String>> containsBoth = ids -> ids.containsAll(List.of("root", "child"));
         verify(sketchRepository).findSharedWithMe(eq("bob"), argThat(containsBoth), any(), any(), eq(pageable));
+    }
+
+    // ---- listSharedFolders (sidebar "Shared with me" tree) -------------------
+
+    @Test
+    void listSharedFoldersReturnsADirectlySharedFolder() {
+        Users owner = user("owner");
+        Folder f = folder("f1", owner, null);
+        FolderShare share = folderShare("fs1", f, user("bob"), null, SharePermission.VIEW, null);
+        when(orgMembershipRepository.findByUser_IdAndStatus("bob", MembershipStatus.ACTIVE)).thenReturn(List.of());
+        when(folderShareRepository.findBySharedWithUser_IdAndRevokedAtIsNull("bob")).thenReturn(List.of(share));
+
+        List<FolderShare> result = service.listSharedFolders("bob");
+
+        assertEquals(List.of(share), result);
+    }
+
+    @Test
+    void listSharedFoldersDoesNotIncludeADescendantFolderItself() {
+        // Only the directly-shared folder is its own sidebar node -- a descendant folder
+        // inherits ACCESS (see listSharedWithMe) but isn't listed as a separate tree entry.
+        Users owner = user("owner");
+        Folder root = folder("root", owner, null);
+        FolderShare share = folderShare("fs1", root, user("bob"), null, SharePermission.VIEW, null);
+        when(orgMembershipRepository.findByUser_IdAndStatus("bob", MembershipStatus.ACTIVE)).thenReturn(List.of());
+        when(folderShareRepository.findBySharedWithUser_IdAndRevokedAtIsNull("bob")).thenReturn(List.of(share));
+
+        List<FolderShare> result = service.listSharedFolders("bob");
+
+        assertEquals(1, result.size());
+        assertEquals("root", result.get(0).getFolder().getId());
+        verify(folderRepository, never()).findByParentFolder_IdIn(any());
+    }
+
+    @Test
+    void listSharedFoldersDedupesAFolderSharedBothDirectlyAndViaOrg() {
+        Users owner = user("owner");
+        Organization acme = org("acme");
+        Folder f = folder("f1", owner, null);
+        FolderShare directShare = folderShare("fs1", f, user("bob"), null, SharePermission.VIEW, null);
+        FolderShare orgShare = folderShare("fs2", f, null, acme, SharePermission.EDIT, null);
+        when(orgMembershipRepository.findByUser_IdAndStatus("bob", MembershipStatus.ACTIVE))
+                .thenReturn(List.of(membership(acme, user("bob"))));
+        when(folderShareRepository.findBySharedWithUser_IdAndRevokedAtIsNull("bob")).thenReturn(List.of(directShare));
+        when(folderShareRepository.findBySharedWithOrg_IdInAndRevokedAtIsNull(List.of("acme"))).thenReturn(List.of(orgShare));
+
+        List<FolderShare> result = service.listSharedFolders("bob");
+
+        assertEquals(1, result.size());
+        assertEquals("fs1", result.get(0).getId());
     }
 }

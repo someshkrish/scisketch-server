@@ -21,4 +21,13 @@ public interface FolderShareRepository extends JpaRepository<FolderShare, String
     List<FolderShare> findBySharedWithUser_IdAndRevokedAtIsNull(String userId);
 
     List<FolderShare> findBySharedWithOrg_IdInAndRevokedAtIsNull(Collection<String> orgIds);
+
+    /** The (at most one, in practice) currently-active share(s) on this folder naming
+     * this exact user -- used to enforce "one active share per target" on every grant,
+     * so raising/lowering someone's permission always replaces their existing row
+     * instead of leaving an orphaned duplicate at the old permission. See
+     * AccessControlService.grantFolderAccess. */
+    List<FolderShare> findByFolder_IdAndSharedWithUser_IdAndRevokedAtIsNull(String folderId, String userId);
+
+    List<FolderShare> findByFolder_IdAndSharedWithOrg_IdAndRevokedAtIsNull(String folderId, String orgId);
 }

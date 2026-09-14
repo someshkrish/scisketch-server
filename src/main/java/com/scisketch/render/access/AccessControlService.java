@@ -28,7 +28,9 @@ import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -189,6 +191,11 @@ public class AccessControlService {
             derivedFrom = findJustifyingFolderShare(folder, granterId, permission);
         }
 
+        // Enforce "one active share per target": raising or lowering someone's
+        // permission always replaces their existing row rather than leaving an
+        // orphaned duplicate behind at the old permission -- see the docstring below.
+        revokeExistingFolderShareForTarget(folder.getId(), granteeUserId, granteeOrgId, granterId);
+
         FolderShare share = new FolderShare();
         share.setFolder(folder);
         applyTarget(share, granteeUserId, granteeOrgId);
@@ -196,6 +203,30 @@ public class AccessControlService {
         share.setSharedBy(requireUser(granterId));
         share.setDerivedFromShare(derivedFrom);
         return folderShareRepository.save(share);
+    }
+
+    /** A person (or org) never holds more than one active share on the same folder at
+     * once. Without this, "raise VIEW to EDIT" (a fresh grant, since there's no
+     * upsert -- see the class docstring) left the old VIEW row active alongside the
+     * new EDIT one: the share dialog then listed the same person twice, and worse,
+     * revoking the EDIT row later didn't actually remove their access at all -- the
+     * orphaned VIEW row silently kept granting it. Found via the client asking "why
+     * does the same person show up twice after I raised their permission." Not
+     * cascading here: this mirrors every other non-cascade revoke in this class --
+     * the old row is simply retired, its own lineage children (if any) are untouched. */
+    private void revokeExistingFolderShareForTarget(String folderId, String granteeUserId, String granteeOrgId, String actorId) {
+        List<FolderShare> existing = granteeUserId != null
+                ? folderShareRepository.findByFolder_IdAndSharedWithUser_IdAndRevokedAtIsNull(folderId, granteeUserId)
+                : folderShareRepository.findByFolder_IdAndSharedWithOrg_IdAndRevokedAtIsNull(folderId, granteeOrgId);
+        if (existing.isEmpty()) {
+            return;
+        }
+        Users actor = requireUser(actorId);
+        for (FolderShare old : existing) {
+            old.setRevokedAt(LocalDateTime.now());
+            old.setRevokedBy(actor);
+            folderShareRepository.save(old);
+        }
     }
 
     public SketchShare grantSketchAccess(String sketchId, String granterId, String granteeUserId, String granteeOrgId,
@@ -212,6 +243,11 @@ public class AccessControlService {
             }
         }
 
+        // Same "one active share per target" enforcement as grantFolderAccess -- see
+        // that method's docstring for the duplicate-listing / incomplete-revoke bug
+        // this closes.
+        revokeExistingSketchShareForTarget(sketchId, granteeUserId, granteeOrgId, granterId);
+
         SketchShare share = new SketchShare();
         share.setSketch(sketch);
         applyTarget(share, granteeUserId, granteeOrgId);
@@ -222,6 +258,21 @@ public class AccessControlService {
         // single upstream sketch_shares row to point at, so it's left a root grant.
         share.setDerivedFromShare(findJustifyingSketchShare(sketchId, granterId, permission));
         return sketchShareRepository.save(share);
+    }
+
+    private void revokeExistingSketchShareForTarget(String sketchId, String granteeUserId, String granteeOrgId, String actorId) {
+        List<SketchShare> existing = granteeUserId != null
+                ? sketchShareRepository.findBySketch_IdAndSharedWithUser_IdAndRevokedAtIsNull(sketchId, granteeUserId)
+                : sketchShareRepository.findBySketch_IdAndSharedWithOrg_IdAndRevokedAtIsNull(sketchId, granteeOrgId);
+        if (existing.isEmpty()) {
+            return;
+        }
+        Users actor = requireUser(actorId);
+        for (SketchShare old : existing) {
+            old.setRevokedAt(LocalDateTime.now());
+            old.setRevokedBy(actor);
+            sketchShareRepository.save(old);
+        }
     }
 
     /** Finds ANY currently-active share (direct on this folder or an ancestor)
@@ -631,6 +682,29 @@ public class AccessControlService {
         List<String> folderIdParam = allFolderIds.isEmpty() ? List.of("__none__") : List.copyOf(allFolderIds);
         List<String> sketchIdParam = sketchIds.isEmpty() ? List.of("__none__") : List.copyOf(sketchIds);
         return sketchRepository.findSharedWithMe(userId, folderIdParam, sketchIdParam, search, pageable);
+    }
+
+    /** The folders directly shared with the caller (not their descendants -- this
+     * backs the sidebar's "Shared with me" tree, which shows the shared folder
+     * itself as a navigable node, same as an owned folder shows under "Created by
+     * me"; a folder reached only by inheritance from an ancestor isn't its own
+     * node). One row per distinct folder even if both a direct user-share and an
+     * org-share resolve to it -- either share is equally valid as "why you can see
+     * this," so the first one found is kept. */
+    public List<FolderShare> listSharedFolders(String userId) {
+        List<String> activeOrgIds = orgMembershipRepository.findByUser_IdAndStatus(userId, MembershipStatus.ACTIVE)
+                .stream().map(m -> m.getOrg().getId()).toList();
+
+        Map<String, FolderShare> byFolderId = new LinkedHashMap<>();
+        for (FolderShare s : folderShareRepository.findBySharedWithUser_IdAndRevokedAtIsNull(userId)) {
+            byFolderId.putIfAbsent(s.getFolder().getId(), s);
+        }
+        if (!activeOrgIds.isEmpty()) {
+            for (FolderShare s : folderShareRepository.findBySharedWithOrg_IdInAndRevokedAtIsNull(activeOrgIds)) {
+                byFolderId.putIfAbsent(s.getFolder().getId(), s);
+            }
+        }
+        return List.copyOf(byFolderId.values());
     }
 
     private Set<String> expandFolderIdsWithDescendants(Set<String> rootFolderIds) {

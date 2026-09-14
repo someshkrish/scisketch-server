@@ -19,4 +19,11 @@ public interface SketchShareRepository extends JpaRepository<SketchShare, String
     List<SketchShare> findBySharedWithUser_IdAndRevokedAtIsNull(String userId);
 
     List<SketchShare> findBySharedWithOrg_IdInAndRevokedAtIsNull(Collection<String> orgIds);
+
+    /** The (at most one, in practice) currently-active share(s) on this sketch naming
+     * this exact user -- see FolderShareRepository's equivalent and
+     * AccessControlService.grantSketchAccess. */
+    List<SketchShare> findBySketch_IdAndSharedWithUser_IdAndRevokedAtIsNull(String sketchId, String userId);
+
+    List<SketchShare> findBySketch_IdAndSharedWithOrg_IdAndRevokedAtIsNull(String sketchId, String orgId);
 }
