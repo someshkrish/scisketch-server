@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.scisketch.render.filter.access.GuestAccessible;
+import com.scisketch.render.filter.access.PublicEndpoint;
 import com.scisketch.render.modal.*;
 import com.scisketch.render.repository.*;
 import com.scisketch.render.service.CurrentOrgResolver;
@@ -118,6 +120,7 @@ public class PublishController {
     /**
      * Lists published templates with filtering, search, sorting, and pagination.
      */
+    @GuestAccessible
     @GetMapping("/published")
     public ResponseEntity<?> listPublishedTemplates(
             @RequestParam(required = false) Integer type,
@@ -228,6 +231,7 @@ public class PublishController {
     /**
      * Retrieves list of predefined illustration categories.
      */
+    @GuestAccessible
     @GetMapping("/published/categories")
     public ResponseEntity<?> getPredefinedCategories() {
         List<String> categories = List.of(
@@ -448,6 +452,7 @@ public class PublishController {
     /**
      * Retrieves full details for a single published template.
      */
+    @GuestAccessible
     @GetMapping("/published/{id}")
     public ResponseEntity<?> getPublishedTemplate(@PathVariable String id) {
         try {
@@ -529,13 +534,71 @@ public class PublishController {
     }
 
     /**
+     * Public, unauthenticated provenance record for a published creation -- the target of a
+     * "verification link" a researcher can cite in a paper without needing a SciSketch account.
+     * Deliberately does NOT increment view count (unlike {@link #getPublishedTemplate}) -- a
+     * citation check isn't a gallery "view" -- and returns a focused set of provenance fields
+     * rather than the browsing-gallery response shape (no view/download/like counts).
+     */
+    @PublicEndpoint
+    @GetMapping("/verify/{id}")
+    public ResponseEntity<?> getVerification(@PathVariable String id) {
+        try {
+            PublishedSketch ps = publishedSketchRepository.findById(id)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Publication not found"));
+
+            Map<String, Object> map = new HashMap<>();
+            map.put("publishedSketchId", ps.getId());
+            map.put("title", ps.getName());
+            map.put("type", ps.getType());
+            map.put("category", ps.getCategory() != null ? ps.getCategory() : "");
+            map.put("publishedAt", ps.getCreatedAt() != null ? ps.getCreatedAt().toString() : null);
+            map.put("lastUpdatedAt", ps.getUpdatedAt() != null ? ps.getUpdatedAt().toString() : null);
+
+            PublishedSketchMeta meta = ps.getMeta();
+            map.put("description", meta != null ? meta.getDescription() : "");
+            map.put("acknowledgements", meta != null ? meta.getAcknowledgements() : "");
+            map.put("references", meta != null ? meta.getReferencesText() : "");
+
+            List<UserToPublishedSketchesMapping> mappings = userToPublishedSketchesMappingRepository.findByPublishedSketchId(ps.getId());
+            if (!mappings.isEmpty()) {
+                Users creator = mappings.get(0).getUser();
+                map.put("creator", Map.of(
+                        "name", creator.getDisplayName() != null ? creator.getDisplayName() : "Anonymous",
+                        "institution", creator.getInstitution() != null ? creator.getInstitution() : ""
+                ));
+            } else {
+                map.put("creator", Map.of("name", "Anonymous", "institution", ""));
+            }
+
+            if (ps.getThumbnailFile() != null) {
+                map.put("thumbnailUrl", "/api/s3/download/" + ps.getThumbnailFile().getId());
+            } else {
+                map.put("thumbnailUrl", null);
+            }
+
+            return ResponseEntity.ok(map);
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            LOGGER.severe("Failed to get verification record for " + id + ": " + e.getMessage());
+            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    /**
      * Copies a published template scenegraph and thumbnail into a local copy for the active user.
      */
+    @GuestAccessible
     @PostMapping("/published/{id}/use")
     public ResponseEntity<?> useTemplate(
             @AuthenticationPrincipal String userId,
             @PathVariable String id) {
         try {
+            if (userId == null) {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                        .body(Map.of("error", "Sign up to use this template."));
+            }
             Users user = resolveUser(userId);
             PublishedSketch ps = publishedSketchRepository.findById(id)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Template not found"));
@@ -589,9 +652,14 @@ public class PublishController {
     /**
      * Likes a published template.
      */
+    @GuestAccessible
     @PostMapping("/published/{id}/like")
-    public ResponseEntity<?> likeTemplate(@PathVariable String id) {
+    public ResponseEntity<?> likeTemplate(@AuthenticationPrincipal String userId, @PathVariable String id) {
         try {
+            if (userId == null) {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                        .body(Map.of("error", "Sign up to like this template."));
+            }
             PublishedSketch ps = publishedSketchRepository.findById(id)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Template not found"));
 

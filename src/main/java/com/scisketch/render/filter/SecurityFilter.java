@@ -1,5 +1,7 @@
 package com.scisketch.render.filter;
 
+import com.scisketch.render.filter.access.GuestAccessResolver;
+import com.scisketch.render.filter.access.GuestAccessResolver.AccessMode;
 import com.scisketch.render.modal.UserSessionState;
 import com.scisketch.render.modal.Users;
 import com.scisketch.render.repository.OrgStaffRepository;
@@ -29,53 +31,33 @@ import java.util.logging.Logger;
 public class SecurityFilter extends OncePerRequestFilter {
     private static final Logger LOGGER = Logger.getLogger(SecurityFilter.class.getName());
 
-    private static final List<String> EXCLUDED_URLS = List.of(
-            "/accounts/v1/create",
-            "/auth/v1/login",
-            "/auth/v1/providers",
-            "/auth/v1/oauth/",
-            "/internal/",
-            "/sketch/v1/exports/download/",
-            "/health",
-            "/actuator/",
-            "/error");
-
-    /**
-     * Paths that must succeed whether or not a valid session is presented (a
-     * stale/expired/missing cookie must still let the action complete), but --
-     * unlike {@link #EXCLUDED_URLS} -- still get a real authentication attempt
-     * when a usable token IS presented. Logout is the only member: it needs
-     * the real {@code userId} to bump that user's {@code sessionVersion} (see
-     * {@code AuthService.logout}) whenever it legitimately can, but must never
-     * itself require a valid session -- clearing an already-broken cookie has
-     * to work regardless. Previously in EXCLUDED_URLS, which meant this filter
-     * never ran at all for it and {@code @AuthenticationPrincipal} was always
-     * null -- logout only ever cleared the cookie client-side, the token
-     * itself stayed fully valid server-side until its natural expiry.
-     */
-    private static final List<String> SOFT_AUTH_URLS = List.of(
-            "/auth/v1/logout");
-
     private final JwtDecoder jwtDecoder;
     private final UsersRepository usersRepository;
     private final OrgStaffRepository orgStaffRepository;
     private final RevokedTokenService revokedTokenService;
     private final UserSessionStateRepository userSessionStateRepository;
+    private final GuestAccessResolver guestAccessResolver;
 
     public SecurityFilter(JwtDecoder jwtDecoder, UsersRepository usersRepository, OrgStaffRepository orgStaffRepository,
-            RevokedTokenService revokedTokenService, UserSessionStateRepository userSessionStateRepository) {
+            RevokedTokenService revokedTokenService, UserSessionStateRepository userSessionStateRepository,
+            GuestAccessResolver guestAccessResolver) {
         this.jwtDecoder = jwtDecoder;
         this.usersRepository = usersRepository;
         this.orgStaffRepository = orgStaffRepository;
         this.revokedTokenService = revokedTokenService;
         this.userSessionStateRepository = userSessionStateRepository;
+        this.guestAccessResolver = guestAccessResolver;
     }
 
+    /** {@code @PublicEndpoint} paths skip this filter entirely -- see {@link GuestAccessResolver},
+     * the single source of truth this and {@code SecurityConfig}'s authorization manager both
+     * read, so a path's public/guest/authenticated status only ever needs to change in one place:
+     * the annotation on the endpoint itself. */
     @Override
     protected boolean shouldNotFilter(@NonNull HttpServletRequest request) throws ServletException {
         String path = request.getRequestURI();
         LOGGER.info("Request Path: " + path);
-        return EXCLUDED_URLS.stream().anyMatch(path::startsWith);
+        return guestAccessResolver.resolve(request) == AccessMode.PUBLIC;
     }
 
     @Override
@@ -83,7 +65,9 @@ public class SecurityFilter extends OncePerRequestFilter {
             @NonNull HttpServletResponse response,
             @NonNull FilterChain filterChain)
             throws ServletException, IOException {
-        boolean softAuth = isSoftAuthPath(request.getRequestURI());
+        // shouldNotFilter already skipped PUBLIC paths -- what's left here is either
+        // GUEST_ACCESSIBLE (soft auth: try, never reject) or AUTH_REQUIRED (today's default).
+        boolean softAuth = guestAccessResolver.resolve(request) == AccessMode.GUEST_ACCESSIBLE;
         try {
             String token = extractJwtFromCookies(request);
             if (token != null) {
@@ -109,10 +93,6 @@ public class SecurityFilter extends OncePerRequestFilter {
             CurrentOrgContext.clear();
             CurrentJwtContext.clear();
         }
-    }
-
-    private boolean isSoftAuthPath(String path) {
-        return SOFT_AUTH_URLS.stream().anyMatch(path::startsWith);
     }
 
     /** Decodes and validates {@code token}, then populates SecurityContext /

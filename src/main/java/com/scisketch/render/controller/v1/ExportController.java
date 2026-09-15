@@ -6,6 +6,7 @@ import com.scisketch.render.modal.Users;
 import com.scisketch.render.repository.ExportJobRepository;
 import com.scisketch.render.repository.SketchRepository;
 import com.scisketch.render.repository.UsersRepository;
+import com.scisketch.render.filter.access.PublicEndpoint;
 import com.scisketch.render.service.ExportService;
 import com.scisketch.render.service.FileService;
 import org.springframework.core.io.Resource;
@@ -112,6 +113,7 @@ public class ExportController {
         }
     }
 
+    @PublicEndpoint
     @GetMapping("/exports/download/{filename}")
     public ResponseEntity<Resource> downloadExportFile(@PathVariable String filename) {
         try {

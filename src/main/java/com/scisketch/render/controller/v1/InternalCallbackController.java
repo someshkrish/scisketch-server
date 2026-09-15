@@ -12,6 +12,7 @@ import com.scisketch.render.service.FileService;
 import com.scisketch.render.service.JobStatus;
 import com.scisketch.render.service.RemoteFileResult;
 import com.scisketch.render.security.RequireServiceCaller;
+import com.scisketch.render.filter.access.PublicEndpoint;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -32,6 +33,7 @@ import java.util.logging.Logger;
 @RestController
 @RequestMapping("/internal/callbacks")
 @RequireServiceCaller("scisketch-platform")
+@PublicEndpoint
 public class InternalCallbackController {
     private static final Logger LOGGER = Logger.getLogger(InternalCallbackController.class.getName());
 

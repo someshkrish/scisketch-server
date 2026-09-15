@@ -9,6 +9,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.Resource;
+import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.authorization.AuthorizationManager;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -18,6 +21,7 @@ import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
 import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
@@ -28,6 +32,7 @@ import com.nimbusds.jose.proc.SecurityContext;
 import com.scisketch.render.filter.CsrfHeaderFilter;
 import com.scisketch.render.filter.InternalAuthFilter;
 import com.scisketch.render.filter.SecurityFilter;
+import com.scisketch.render.filter.access.GuestAccessResolver;
 
 @Configuration
 public class SecurityConfig {
@@ -47,37 +52,52 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
             SecurityFilter securityFilter,
             InternalAuthFilter internalAuthFilter,
-            CsrfHeaderFilter csrfHeaderFilter) throws Exception {
+            CsrfHeaderFilter csrfHeaderFilter,
+            GuestAccessResolver guestAccessResolver) throws Exception {
         http
                 // Spring's token-based CSRF is disabled in favour of the custom-header requirement
                 // enforced by CsrfHeaderFilter, which suits our stateless cookie-JWT SPA.
                 .csrf(csrf -> csrf.disable())
                 .formLogin(form -> form.disable())
                 .httpBasic(basic -> basic.disable())
+                // Spring's classic "anonymousUser" principal is a trap for this app's model: with
+                // it left enabled, any GUEST_ACCESSIBLE endpoint that reaches @AuthenticationPrincipal
+                // without SecurityFilter having set a real authentication gets a non-null
+                // "anonymousUser" string instead of null, silently defeating every userId == null
+                // guest-vs-signed-in check in those handlers. Disabling it makes an absent
+                // authentication genuinely null everywhere, and makes the AUTH_REQUIRED branch of
+                // guestAwareAuthorization below a real check instead of one that only works because
+                // SecurityFilter happens to reject first.
+                .anonymous(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(
-                                "/accounts/v1/create",
-                                "/auth/v1/login",
-                                "/auth/v1/logout",
-                                "/auth/v1/providers",
-                                "/auth/v1/oauth/**",
-                                "/sketch/v1/exports/download/**",
-                                "/health",
-                                "/actuator/**",
-                                "/error")
-                        .permitAll()
                         // Internal service routes are authenticated by InternalAuthFilter's
                         // shared-secret header rather than a user JWT.
                         .requestMatchers("/internal/**").hasRole("INTERNAL")
                         .requestMatchers("/admin/**").hasRole("ADMIN")
-                        .anyRequest().authenticated())
+                        // Everything else defers to the SAME GuestAccessResolver that
+                        // SecurityFilter reads -- a @PublicEndpoint/@GuestAccessible method
+                        // is permitted here regardless of auth state, so this layer and
+                        // SecurityFilter can never drift out of sync again. No literal path
+                        // list to maintain: annotate the endpoint, not this class.
+                        .anyRequest().access(guestAwareAuthorization(guestAccessResolver)))
                 // Order: validate the internal shared secret first, then user JWT, then CSRF header.
                 .addFilterBefore(securityFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(internalAuthFilter, SecurityFilter.class)
                 .addFilterAfter(csrfHeaderFilter, SecurityFilter.class);
 
         return http.build();
+    }
+
+    private AuthorizationManager<RequestAuthorizationContext> guestAwareAuthorization(
+            GuestAccessResolver guestAccessResolver) {
+        return (authentication, context) -> {
+            GuestAccessResolver.AccessMode mode = guestAccessResolver.resolve(context.getRequest());
+            if (mode != GuestAccessResolver.AccessMode.AUTH_REQUIRED) {
+                return new AuthorizationDecision(true);
+            }
+            return new AuthorizationDecision(authentication.get() != null && authentication.get().isAuthenticated());
+        };
     }
 
     @Bean

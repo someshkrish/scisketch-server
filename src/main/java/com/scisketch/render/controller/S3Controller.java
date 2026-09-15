@@ -1,5 +1,6 @@
 package com.scisketch.render.controller;
 
+import com.scisketch.render.filter.access.GuestAccessible;
 import com.scisketch.render.modal.FileAsset;
 import com.scisketch.render.modal.FileCategory;
 import com.scisketch.render.modal.Users;
@@ -91,6 +92,10 @@ public class S3Controller {
     }
 
     // Download endpoint — resolves a fileId to its stored object, checking ownership.
+    // GuestAccessible so an anonymous caller can still reach public files (e.g. a published
+    // template's thumbnail) -- FileService.checkOwnership below still 403s a non-public file
+    // for a null/mismatched userId, so this doesn't widen what's actually downloadable.
+    @GuestAccessible
     @GetMapping("/download/{fileId}")
     public ResponseEntity<InputStreamResource> download(@AuthenticationPrincipal String userId,
                                                         @PathVariable String fileId) {

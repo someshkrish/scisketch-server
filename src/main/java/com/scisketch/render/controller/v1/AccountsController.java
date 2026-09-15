@@ -1,5 +1,6 @@
 package com.scisketch.render.controller.v1;
 
+import com.scisketch.render.filter.access.PublicEndpoint;
 import com.scisketch.render.service.AccountsService;
 import com.scisketch.render.service.AuthService;
 import com.scisketch.render.service.JwtCookieService;
@@ -28,6 +29,7 @@ public class AccountsController {
         this.jwtCookieService = jwtCookieService;
     }
 
+    @PublicEndpoint
     @PostMapping("/create")
     public ResponseEntity<?> createAccount(@RequestBody CreateAccountRequest request, HttpServletResponse response) {
         try {

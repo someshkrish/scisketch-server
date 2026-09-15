@@ -1,5 +1,7 @@
 package com.scisketch.render.controller.v1;
 
+import com.scisketch.render.filter.access.GuestAccessible;
+import com.scisketch.render.filter.access.PublicEndpoint;
 import com.scisketch.render.service.AuthService;
 import com.scisketch.render.service.JwtCookieService;
 import jakarta.servlet.http.HttpServletResponse;
@@ -58,6 +60,7 @@ public class AuthController {
         this.jwtCookieService = jwtCookieService;
     }
 
+    @PublicEndpoint
     @PostMapping("/login")
     public ResponseEntity<?> login(@RequestBody LoginRequest request, HttpServletResponse response) {
         try {
@@ -73,6 +76,7 @@ public class AuthController {
         }
     }
 
+    @GuestAccessible
     @PostMapping("/logout")
     public ResponseEntity<?> logout(@AuthenticationPrincipal String userId, HttpServletResponse response) {
         if (userId != null && !userId.isBlank()) {
@@ -91,6 +95,7 @@ public class AuthController {
         }
     }
 
+    @PublicEndpoint
     @GetMapping("/providers")
     public Map<String, Object> providers() {
         Map<String, Object> providers = new LinkedHashMap<>();
@@ -100,6 +105,7 @@ public class AuthController {
         return Map.of("providers", providers);
     }
 
+    @PublicEndpoint
     @GetMapping("/oauth/{provider}/start")
     public void startOauth(@PathVariable String provider, HttpServletResponse response) throws IOException {
         String redirectUri = baseUrl + "/auth/v1/oauth/" + provider.toLowerCase() + "/callback";
@@ -131,6 +137,7 @@ public class AuthController {
         response.sendRedirect(destination);
     }
 
+    @PublicEndpoint
     @GetMapping("/oauth/google/callback")
     public void googleCallback(@RequestParam("code") String code, HttpServletResponse response) throws IOException {
         String tokenUri = "https://oauth2.googleapis.com/token";
