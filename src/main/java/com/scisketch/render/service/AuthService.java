@@ -203,6 +203,65 @@ public class AuthService {
         return issueSession(user);
     }
 
+    /**
+     * Backs Account Settings' password section -- one endpoint for both "set a password"
+     * (an OAuth-only account with none yet) and "change password" (one already exists),
+     * distinguished purely by whether a {@link Password} row already exists, not by two
+     * separate API shapes. Setting a fresh password also registers a MANUAL identity if
+     * the account doesn't have one yet (mirrors registerManualAccount), so `providers`
+     * correctly reflects "email/password" as a usable sign-in method afterward, not just
+     * a side-channel credential nobody else can see is there.
+     *
+     * Bumps sessionVersion exactly like logout() -- every other open session/device gets
+     * signed out, standard practice after a password change -- but then immediately
+     * reissues a session for the caller (like switchActiveOrg does) so the tab that just
+     * changed the password doesn't also get logged out of itself.
+     */
+    @Transactional
+    public AuthSession setOrChangePassword(String userId, String currentPassword, String newPassword) {
+        if (newPassword == null || newPassword.length() < 6) {
+            throw new IllegalArgumentException("New password must be at least 6 characters.");
+        }
+
+        Users user = usersRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("User not found."));
+
+        var existingPassword = passwordRepository.findById(userId);
+        if (existingPassword.isPresent()) {
+            Password password = existingPassword.get();
+            if (currentPassword == null || currentPassword.isBlank()
+                    || !passwordEncoder.matches(currentPassword, password.getPasswordHash())) {
+                throw new IllegalArgumentException("Current password is incorrect.");
+            }
+            password.setPasswordHash(passwordEncoder.encode(newPassword));
+            passwordRepository.save(password);
+        } else {
+            Password password = new Password();
+            password.setUser(user);
+            password.setPasswordHash(passwordEncoder.encode(newPassword));
+            passwordRepository.save(password);
+
+            boolean hasManualIdentity = userIdentityRepository.findByUserOrderByCreatedAtAsc(user).stream()
+                    .anyMatch(identity -> identity.getProvider() == AuthProvider.MANUAL);
+            if (!hasManualIdentity) {
+                UserIdentity identity = new UserIdentity();
+                identity.setUser(user);
+                identity.setProvider(AuthProvider.MANUAL);
+                identity.setProviderUserId(user.getEmail());
+                identity.setProviderEmail(user.getEmail());
+                identity.setLastLoginAt(LocalDateTime.now());
+                userIdentityRepository.save(identity);
+            }
+        }
+
+        userSessionStateRepository.findById(userId).ifPresent(state -> {
+            state.setSessionVersion(state.getSessionVersion() + 1);
+            userSessionStateRepository.save(state);
+        });
+
+        return issueSession(user);
+    }
+
     @Transactional
     public void logout(String userId) {
         userSessionStateRepository.findById(userId).ifPresent(state -> {
@@ -257,7 +316,8 @@ public class AuthService {
                 user.getEmail(),
                 user.getProfileImageUrl(),
                 providers,
-                isStaff ? "ADMIN" : "USER"
+                isStaff ? "ADMIN" : "USER",
+                passwordRepository.existsById(user.getId())
         );
     }
 
@@ -297,6 +357,7 @@ public class AuthService {
             String email,
             String avatarUrl,
             List<String> providers,
-            String role) {
+            String role,
+            boolean hasPassword) {
     }
 }

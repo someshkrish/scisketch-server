@@ -95,6 +95,27 @@ public class AuthController {
         }
     }
 
+    /** Account Settings' password section -- one endpoint for both "set a password" (an
+     * OAuth-only account, `currentPassword` omitted) and "change password" (one already
+     * set, `currentPassword` required and verified) -- see AuthService.setOrChangePassword. */
+    @PostMapping("/password")
+    public ResponseEntity<?> setOrChangePassword(
+            @AuthenticationPrincipal String userId,
+            @RequestBody PasswordRequest request,
+            HttpServletResponse response) {
+        try {
+            AuthService.AuthSession session = authService.setOrChangePassword(
+                    userId, request.currentPassword(), request.newPassword());
+            response.addHeader(HttpHeaders.SET_COOKIE, jwtCookieService.buildSessionCookie(session.token()).toString());
+            return ResponseEntity.ok(Map.of(
+                    "status", "OK",
+                    "profile", session.profile()
+            ));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
+        }
+    }
+
     @PublicEndpoint
     @GetMapping("/providers")
     public Map<String, Object> providers() {
@@ -189,10 +210,84 @@ public class AuthController {
         response.sendRedirect(frontendUrl + "/login?status=error");
     }
 
+    @PublicEndpoint
+    @GetMapping("/oauth/microsoft/callback")
+    public void microsoftCallback(@RequestParam("code") String code, HttpServletResponse response) throws IOException {
+        String tokenUri = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
+        String redirectUri = baseUrl + "/auth/v1/oauth/microsoft/callback";
+
+        MultiValueMap<String, String> body = new LinkedMultiValueMap<>();
+        body.add("client_id", microsoftClientId);
+        body.add("client_secret", microsoftClientSecret);
+        body.add("code", code);
+        body.add("redirect_uri", redirectUri);
+        body.add("grant_type", "authorization_code");
+        body.add("scope", "openid email profile");
+
+        try {
+            Map tokenResponse = restTemplate.postForObject(tokenUri, body, Map.class);
+            // Read the user straight off the id_token's claims rather than calling Microsoft
+            // Graph (/v1.0/me) for it -- Graph requires the access_token to carry a Graph-scoped
+            // permission like User.Read, which "openid email profile" (pure OIDC scopes) does not
+            // grant, so that call 403s regardless of the app registration's own permissions. The
+            // id_token is already a signed JWT with exactly the claims we need (email/name), since
+            // we requested the `email`/`profile` scopes -- no extra API call or Graph permission
+            // needed at all. Not signature-verified here: this token arrived directly from
+            // Microsoft over TLS via our own client-secret-authenticated request, the same trust
+            // boundary the token exchange itself already relies on.
+            if (tokenResponse != null && tokenResponse.containsKey("id_token")) {
+                Map<String, Object> claims = decodeJwtClaimsUnverified((String) tokenResponse.get("id_token"));
+
+                String email = (String) claims.get("email");
+                if (email == null || email.isBlank()) {
+                    // Falls back to the sign-in name for accounts with no verified `email`
+                    // claim (some work/school tenants) -- a UPN is an email address in practice.
+                    email = (String) claims.get("preferred_username");
+                }
+                String id = (String) claims.get("oid");
+                if (id == null || id.isBlank()) {
+                    id = (String) claims.get("sub");
+                }
+                String name = (String) claims.get("name");
+
+                AuthService.AuthSession session = authService.providerLogin(
+                        email, name, id, "MICROSOFT", null
+                );
+
+                response.addHeader(HttpHeaders.SET_COOKIE, jwtCookieService.buildSessionCookie(session.token()).toString());
+                response.sendRedirect(frontendUrl + "/dashboard");
+                return;
+            }
+        } catch (Exception ex) {
+            ex.printStackTrace();
+        }
+
+        response.sendRedirect(frontendUrl + "/login?status=error");
+    }
+
     private boolean isConfigured(String clientId) {
         return clientId != null && !clientId.isBlank();
     }
 
+    /** Decodes a JWT's payload segment into its claims map without verifying the signature --
+     * safe only because the caller (microsoftCallback) obtained this token directly from
+     * Microsoft over a client-secret-authenticated HTTPS call, not from an untrusted client. */
+    private Map<String, Object> decodeJwtClaimsUnverified(String jwt) {
+        String[] parts = jwt.split("\\.");
+        if (parts.length < 2) {
+            throw new IllegalArgumentException("Malformed JWT: expected at least header.payload");
+        }
+        byte[] payloadBytes = java.util.Base64.getUrlDecoder().decode(parts[1]);
+        try {
+            return new com.fasterxml.jackson.databind.ObjectMapper().readValue(payloadBytes, Map.class);
+        } catch (java.io.IOException e) {
+            throw new IllegalArgumentException("Malformed JWT payload", e);
+        }
+    }
+
     public record LoginRequest(String emailId, String password) {
+    }
+
+    public record PasswordRequest(String currentPassword, String newPassword) {
     }
 }
