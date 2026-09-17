@@ -2,6 +2,8 @@ package com.scisketch.render.service;
 
 import com.scisketch.render.filter.CurrentJwtContext;
 import com.scisketch.render.modal.AuthProvider;
+import com.scisketch.render.modal.FileAsset;
+import com.scisketch.render.modal.FileCategory;
 import com.scisketch.render.modal.MembershipStatus;
 import com.scisketch.render.modal.Organization;
 import com.scisketch.render.modal.Password;
@@ -16,9 +18,12 @@ import com.scisketch.render.repository.UserIdentityRepository;
 import com.scisketch.render.repository.UserSessionStateRepository;
 import com.scisketch.render.repository.UsersRepository;
 import jakarta.transaction.Transactional;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
@@ -36,6 +41,10 @@ public class AuthService {
     private final OrganizationRepository organizationRepository;
     private final RevokedTokenService revokedTokenService;
     private final UserSessionStateRepository userSessionStateRepository;
+    private final FileService fileService;
+
+    @Value("${s3.bucket:protein-assets}")
+    private String bucket;
 
     public AuthService(
             UsersRepository usersRepository,
@@ -48,7 +57,8 @@ public class AuthService {
             OrgMembershipRepository orgMembershipRepository,
             OrganizationRepository organizationRepository,
             RevokedTokenService revokedTokenService,
-            UserSessionStateRepository userSessionStateRepository) {
+            UserSessionStateRepository userSessionStateRepository,
+            FileService fileService) {
         this.usersRepository = usersRepository;
         this.passwordRepository = passwordRepository;
         this.userIdentityRepository = userIdentityRepository;
@@ -60,6 +70,7 @@ public class AuthService {
         this.organizationRepository = organizationRepository;
         this.revokedTokenService = revokedTokenService;
         this.userSessionStateRepository = userSessionStateRepository;
+        this.fileService = fileService;
     }
 
     @Transactional
@@ -68,6 +79,7 @@ public class AuthService {
         if (usersRepository.existsByEmailIgnoreCase(normalizedEmail)) {
             throw new IllegalArgumentException("An account already exists for this email.");
         }
+        PasswordPolicy.validate(rawPassword, normalizedEmail, displayName);
 
         Users user = new Users();
         user.setDisplayName(blankToFallback(displayName, normalizedEmail));
@@ -219,12 +231,10 @@ public class AuthService {
      */
     @Transactional
     public AuthSession setOrChangePassword(String userId, String currentPassword, String newPassword) {
-        if (newPassword == null || newPassword.length() < 6) {
-            throw new IllegalArgumentException("New password must be at least 6 characters.");
-        }
-
         Users user = usersRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("User not found."));
+
+        PasswordPolicy.validate(newPassword, user.getEmail(), user.getDisplayName());
 
         var existingPassword = passwordRepository.findById(userId);
         if (existingPassword.isPresent()) {
@@ -260,6 +270,53 @@ public class AuthService {
         });
 
         return issueSession(user);
+    }
+
+    private static final long MAX_AVATAR_BYTES = 5L * 1024 * 1024;
+
+    /** Backs Account Settings' profile-photo upload -- one endpoint for both first upload
+     * and replace, distinguished by whether user.getAvatarFile() already exists, exactly
+     * like SketchController.uploadThumbnail. A custom upload takes precedence over the
+     * OAuth-provided profileImageUrl once set (see buildProfile). */
+    @Transactional
+    public AuthProfile uploadAvatar(String userId, MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("No file provided.");
+        }
+        String contentType = file.getContentType();
+        if (contentType == null || !contentType.startsWith("image/")) {
+            throw new IllegalArgumentException("Avatar must be an image file.");
+        }
+        if (file.getSize() > MAX_AVATAR_BYTES) {
+            throw new IllegalArgumentException("Avatar must be 5MB or smaller.");
+        }
+
+        Users user = usersRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("User not found."));
+
+        byte[] data;
+        try {
+            data = file.getBytes();
+        } catch (IOException e) {
+            throw new IllegalArgumentException("Could not read the uploaded file.");
+        }
+
+        String extension = switch (contentType) {
+            case "image/png" -> "png";
+            case "image/webp" -> "webp";
+            case "image/gif" -> "gif";
+            default -> "jpg";
+        };
+        String key = "avatars/" + userId + "/avatar." + extension;
+
+        FileAsset avatarFile = user.getAvatarFile() == null
+                ? fileService.upload(bucket, key, data, contentType, user, FileCategory.SYSTEM_USAGE)
+                : fileService.update(user.getAvatarFile().getId(), data, contentType);
+
+        user.setAvatarFile(avatarFile);
+        usersRepository.save(user);
+
+        return buildProfile(user);
     }
 
     @Transactional
@@ -310,11 +367,15 @@ public class AuthService {
         String activeOrgId = user.getLastActiveOrg() != null ? user.getLastActiveOrg().getId() : null;
         boolean isStaff = activeOrgId != null && orgStaffRepository.existsByOrg_IdAndUser_Id(activeOrgId, user.getId());
 
+        String avatarUrl = user.getAvatarFile() != null
+                ? "/api/s3/download/" + user.getAvatarFile().getId()
+                : user.getProfileImageUrl();
+
         return new AuthProfile(
                 user.getId(),
                 user.getDisplayName(),
                 user.getEmail(),
-                user.getProfileImageUrl(),
+                avatarUrl,
                 providers,
                 isStaff ? "ADMIN" : "USER",
                 passwordRepository.existsById(user.getId())

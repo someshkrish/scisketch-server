@@ -4,10 +4,12 @@ import com.scisketch.render.filter.access.GuestAccessible;
 import com.scisketch.render.filter.access.PublicEndpoint;
 import com.scisketch.render.service.AuthService;
 import com.scisketch.render.service.JwtCookieService;
+import com.scisketch.render.service.UserPreferenceService;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -21,6 +23,7 @@ import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.net.URI;
@@ -34,6 +37,7 @@ import java.util.Map;
 public class AuthController {
     private final AuthService authService;
     private final JwtCookieService jwtCookieService;
+    private final UserPreferenceService userPreferenceService;
 
     @Value("${auth.oauth.base-url:http://localhost:8080}")
     private String baseUrl;
@@ -55,9 +59,11 @@ public class AuthController {
 
     private final RestTemplate restTemplate = new RestTemplate();
 
-    public AuthController(AuthService authService, JwtCookieService jwtCookieService) {
+    public AuthController(AuthService authService, JwtCookieService jwtCookieService,
+            UserPreferenceService userPreferenceService) {
         this.authService = authService;
         this.jwtCookieService = jwtCookieService;
+        this.userPreferenceService = userPreferenceService;
     }
 
     @PublicEndpoint
@@ -95,6 +101,27 @@ public class AuthController {
         }
     }
 
+    /** Account Settings' "Language" section -- see UserPreferenceService. `language` is
+     * the small numeric code from {@link com.scisketch.render.modal.Language} (not a
+     * BCP-47 string), read by the client on every page load (I18nContext.jsx) so a
+     * signed-in user's language choice follows them across devices, not just this
+     * browser's localStorage. Defaults to English (never a 404/null) when the user has
+     * never set one, so the client never has to special-case "no preference yet". */
+    @GetMapping("/preferences")
+    public ResponseEntity<?> getPreferences(@AuthenticationPrincipal String userId) {
+        return ResponseEntity.ok(Map.of("language", userPreferenceService.getLanguage(userId)));
+    }
+
+    @PostMapping("/preferences")
+    public ResponseEntity<?> setPreferences(@AuthenticationPrincipal String userId, @RequestBody PreferencesRequest request) {
+        try {
+            userPreferenceService.setLanguage(userId, request.language());
+            return ResponseEntity.ok(Map.of("status", "OK", "language", request.language()));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
+        }
+    }
+
     /** Account Settings' password section -- one endpoint for both "set a password" (an
      * OAuth-only account, `currentPassword` omitted) and "change password" (one already
      * set, `currentPassword` required and verified) -- see AuthService.setOrChangePassword. */
@@ -110,6 +137,24 @@ public class AuthController {
             return ResponseEntity.ok(Map.of(
                     "status", "OK",
                     "profile", session.profile()
+            ));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
+        }
+    }
+
+    /** Account Settings' profile-photo upload -- see AuthService.uploadAvatar. No cookie
+     * reissue: unlike a password change this isn't security-sensitive, so no session
+     * invalidation is needed. */
+    @PostMapping(value = "/avatar", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> uploadAvatar(
+            @AuthenticationPrincipal String userId,
+            @RequestParam("file") MultipartFile file) {
+        try {
+            AuthService.AuthProfile profile = authService.uploadAvatar(userId, file);
+            return ResponseEntity.ok(Map.of(
+                    "status", "OK",
+                    "profile", profile
             ));
         } catch (IllegalArgumentException ex) {
             return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
@@ -289,5 +334,8 @@ public class AuthController {
     }
 
     public record PasswordRequest(String currentPassword, String newPassword) {
+    }
+
+    public record PreferencesRequest(int language) {
     }
 }

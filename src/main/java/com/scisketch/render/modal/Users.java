@@ -38,6 +38,12 @@ public class Users {
     @Column(name = "profile_image_url")
     private String profileImageUrl;
 
+    // A custom-uploaded photo, tracked like Sketch.thumbnailFile -- takes precedence over
+    // profileImageUrl (the OAuth-provided fallback) once set. See AuthService.uploadAvatar.
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "avatar_file_id")
+    private FileAsset avatarFile;
+
     // UX default for the workspace picker's next pre-selection only -- never the
     // security-relevant source of truth for "what org is this request running
     // as" (that's the activeOrgId session/JWT claim, see CurrentOrgResolver).
@@ -129,6 +135,14 @@ public class Users {
 
     public void setProfileImageUrl(String profileImageUrl) {
         this.profileImageUrl = profileImageUrl;
+    }
+
+    public FileAsset getAvatarFile() {
+        return avatarFile;
+    }
+
+    public void setAvatarFile(FileAsset avatarFile) {
+        this.avatarFile = avatarFile;
     }
 
     public Organization getLastActiveOrg() {

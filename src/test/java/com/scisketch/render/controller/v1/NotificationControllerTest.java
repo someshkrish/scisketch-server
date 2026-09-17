@@ -39,7 +39,7 @@ class NotificationControllerTest {
         Notification n = new Notification();
         n.setId("n1");
         n.setType(NotificationType.ORG_JOIN_REQUEST);
-        n.setMessage("Ada wants to join Acme Labs");
+        n.setParamsMap(Map.of("requesterName", "Ada", "orgName", "Acme Labs"));
         Organization org = new Organization();
         org.setId("acme");
         n.setRelatedOrg(org);
@@ -57,6 +57,7 @@ class NotificationControllerTest {
         assertEquals("n1", dto.get("id"));
         assertEquals("ORG_JOIN_REQUEST", dto.get("type"));
         assertEquals("acme", dto.get("relatedOrgId"));
+        assertEquals(Map.of("requesterName", "Ada", "orgName", "Acme Labs"), dto.get("params"));
         assertEquals(false, dto.get("read"));
         assertEquals(false, dto.get("resolved"));
     }

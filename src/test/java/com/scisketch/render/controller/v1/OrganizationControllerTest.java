@@ -9,7 +9,9 @@ import com.scisketch.render.modal.Users;
 import com.scisketch.render.repository.FileAssetRepository;
 import com.scisketch.render.repository.OrgMembershipRepository;
 import com.scisketch.render.repository.OrganizationRepository;
+import com.scisketch.render.repository.OrgStaffRepository;
 import com.scisketch.render.service.InvitationService;
+import com.scisketch.render.service.NotificationService;
 import com.scisketch.render.service.OrganizationService;
 import com.scisketch.render.service.PlanCatalog;
 import com.scisketch.render.service.PlanDefinition;
@@ -51,24 +53,29 @@ class OrganizationControllerTest {
 
     private OrganizationRepository organizationRepository;
     private OrgMembershipRepository orgMembershipRepository;
+    private OrgStaffRepository orgStaffRepository;
     private FileAssetRepository fileAssetRepository;
     private PlanCatalog planCatalog;
     private InvitationService invitationService;
+    private NotificationService notificationService;
     private OrganizationController controller;
 
     @BeforeEach
     void setUp() {
         organizationRepository = mock(OrganizationRepository.class);
         orgMembershipRepository = mock(OrgMembershipRepository.class);
+        orgStaffRepository = mock(OrgStaffRepository.class);
         fileAssetRepository = mock(FileAssetRepository.class);
         planCatalog = mock(PlanCatalog.class);
         invitationService = mock(InvitationService.class);
+        notificationService = mock(NotificationService.class);
         // A real OrganizationService (not a mock) so requireManagerMembership's
         // actual logic runs against the stubbed repository below -- it moved out
         // of this controller and into OrganizationService, shared with InvitationService.
         OrganizationService organizationService = new OrganizationService(organizationRepository, orgMembershipRepository, planCatalog);
         controller = new OrganizationController(organizationRepository, orgMembershipRepository,
-                fileAssetRepository, planCatalog, organizationService, invitationService);
+                orgStaffRepository, fileAssetRepository, planCatalog, organizationService, invitationService,
+                notificationService);
     }
 
     private static Organization org(String id, String name, String planName) {

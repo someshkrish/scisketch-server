@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 /**
  * The per-user notification inbox. One notification can fan out to several
@@ -28,12 +29,12 @@ public class NotificationService {
         this.notificationRepository = notificationRepository;
     }
 
-    public Notification create(Users recipient, NotificationType type, String message, Organization relatedOrg,
+    public Notification create(Users recipient, NotificationType type, Map<String, String> params, Organization relatedOrg,
             String relatedEntityType, String relatedEntityId) {
         Notification notification = new Notification();
         notification.setRecipient(recipient);
         notification.setType(type);
-        notification.setMessage(message);
+        notification.setParamsMap(params);
         notification.setRelatedOrg(relatedOrg);
         notification.setRelatedEntityType(relatedEntityType);
         notification.setRelatedEntityId(relatedEntityId);

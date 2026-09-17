@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -174,7 +175,7 @@ class InvitationServiceTest {
                 .thenReturn(membership(org("acme", "Acme Inc"), user("owner1", "Owner"), MembershipRole.OWNER));
         when(orgInviteCodeRepository.findByOrg_IdAndRevokedAtIsNull("acme")).thenReturn(Optional.of(code));
         when(orgJoinRequestRepository.countByInviteCode_IdAndStatus("code1", JoinRequestStatus.PENDING)).thenReturn(1L);
-        when(orgJoinRequestRepository.countByInviteCode_IdAndStatus("code1", JoinRequestStatus.APPROVED)).thenReturn(0L);
+        when(orgJoinRequestRepository.countActiveApprovedRedemptions("code1")).thenReturn(0L);
 
         InvitationService.ActiveCodeStatus status = invitationService.getActiveCodeStatus("acme", "owner1");
 
@@ -218,8 +219,8 @@ class InvitationServiceTest {
         OrgJoinRequest request = invitationService.submitCode("ada", "482913");
 
         assertEquals(JoinRequestStatus.PENDING, request.getStatus());
-        verify(notificationService).create(eq(owner), eq(NotificationType.ORG_JOIN_REQUEST), anyString(), eq(acme), eq("JOIN_REQUEST"), anyString());
-        verify(notificationService).create(eq(admin), eq(NotificationType.ORG_JOIN_REQUEST), anyString(), eq(acme), eq("JOIN_REQUEST"), anyString());
+        verify(notificationService).create(eq(owner), eq(NotificationType.ORG_JOIN_REQUEST), anyMap(), eq(acme), eq("JOIN_REQUEST"), anyString());
+        verify(notificationService).create(eq(admin), eq(NotificationType.ORG_JOIN_REQUEST), anyMap(), eq(acme), eq("JOIN_REQUEST"), anyString());
     }
 
     @Test
@@ -299,7 +300,7 @@ class InvitationServiceTest {
         assertEquals(owner, result.getDecidedBy());
         verify(orgMembershipRepository).save(argThatMembershipIsActiveMemberFor(requester, acme));
         verify(notificationService).resolveByRelatedEntity("JOIN_REQUEST", "req1");
-        verify(notificationService).create(eq(requester), eq(NotificationType.ORG_JOIN_APPROVED), anyString(), eq(acme), eq("JOIN_REQUEST"), eq("req1"));
+        verify(notificationService).create(eq(requester), eq(NotificationType.ORG_JOIN_APPROVED), anyMap(), eq(acme), eq("JOIN_REQUEST"), eq("req1"));
     }
 
     @Test
@@ -324,7 +325,7 @@ class InvitationServiceTest {
 
         assertEquals(JoinRequestStatus.REJECTED, result.getStatus());
         verify(orgMembershipRepository, never()).save(any());
-        verify(notificationService).create(eq(requester), eq(NotificationType.ORG_JOIN_REJECTED), anyString(), eq(acme), eq("JOIN_REQUEST"), eq("req1"));
+        verify(notificationService).create(eq(requester), eq(NotificationType.ORG_JOIN_REJECTED), anyMap(), eq(acme), eq("JOIN_REQUEST"), eq("req1"));
     }
 
     @Test
@@ -390,12 +391,42 @@ class InvitationServiceTest {
                 .thenReturn(false);
         // One already pending, one already approved -- allocation of 2 is spent.
         when(orgJoinRequestRepository.countByInviteCode_IdAndStatus("code1", JoinRequestStatus.PENDING)).thenReturn(1L);
-        when(orgJoinRequestRepository.countByInviteCode_IdAndStatus("code1", JoinRequestStatus.APPROVED)).thenReturn(1L);
+        when(orgJoinRequestRepository.countActiveApprovedRedemptions("code1")).thenReturn(1L);
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> invitationService.submitCode("ada", "482913"));
         assertEquals(org.springframework.http.HttpStatus.BAD_REQUEST, ex.getStatusCode());
         verify(orgJoinRequestRepository, never()).save(any());
+    }
+
+    /** The bug this guards against: an OWNER removes the member who redeemed the
+     * code's one and only seat, expecting it to free back up -- if the seat-limit
+     * check still read the raw (permanent) APPROVED status count instead of
+     * countActiveApprovedRedemptions, this would incorrectly still reject. */
+    @Test
+    void submitCodeAllowsRedeemingAgainOnceARemovedMembersSeatIsFreed() {
+        Organization acme = org("acme", "Acme Inc");
+        Users requester = user("bob", "Bob");
+        OrgInviteCode code = new OrgInviteCode();
+        code.setId("code1");
+        code.setOrg(acme);
+        code.setAllocation(1);
+        when(orgInviteCodeRepository.findByCodeHashAndRevokedAtIsNullAndExpiresAtAfter(anyString(), any()))
+                .thenReturn(Optional.of(code));
+        when(orgMembershipRepository.findByOrg_IdAndUser_Id("acme", "bob")).thenReturn(Optional.empty());
+        when(orgJoinRequestRepository.existsByOrg_IdAndRequestingUser_IdAndStatus("acme", "bob", JoinRequestStatus.PENDING))
+                .thenReturn(false);
+        when(usersRepository.getReferenceById("bob")).thenReturn(requester);
+        // The original redeemer's request is still APPROVED forever, but they were removed --
+        // countActiveApprovedRedemptions reports 0, not 1, so the seat is available again.
+        when(orgJoinRequestRepository.countByInviteCode_IdAndStatus("code1", JoinRequestStatus.PENDING)).thenReturn(0L);
+        when(orgJoinRequestRepository.countActiveApprovedRedemptions("code1")).thenReturn(0L);
+        when(orgMembershipRepository.findByOrg_IdAndStatus("acme", MembershipStatus.ACTIVE)).thenReturn(List.of());
+
+        OrgJoinRequest request = invitationService.submitCode("bob", "482913");
+
+        assertEquals(JoinRequestStatus.PENDING, request.getStatus());
+        verify(orgJoinRequestRepository).save(any());
     }
 
     // ---- reservedSeats: what the License page shows in the "reserved" shade -
@@ -407,9 +438,23 @@ class InvitationServiceTest {
         code.setAllocation(5);
         when(orgInviteCodeRepository.findByOrg_IdAndRevokedAtIsNull("acme")).thenReturn(Optional.of(code));
         code.setExpiresAt(java.time.LocalDateTime.now().plusHours(1));
-        when(orgJoinRequestRepository.countByInviteCode_IdAndStatus("code1", JoinRequestStatus.APPROVED)).thenReturn(2L);
+        when(orgJoinRequestRepository.countActiveApprovedRedemptions("code1")).thenReturn(2L);
 
         assertEquals(3, invitationService.reservedSeats("acme"));
+    }
+
+    /** Same bug as submitCodeAllowsRedeemingAgainOnceARemovedMembersSeatIsFreed, seen from the
+     * License page's "reserved" figure instead of the join-code redemption path. */
+    @Test
+    void reservedSeatsReleasesASeatOnceItsRedeemingMemberIsRemoved() {
+        OrgInviteCode code = new OrgInviteCode();
+        code.setId("code1");
+        code.setAllocation(1);
+        code.setExpiresAt(java.time.LocalDateTime.now().plusHours(1));
+        when(orgInviteCodeRepository.findByOrg_IdAndRevokedAtIsNull("acme")).thenReturn(Optional.of(code));
+        when(orgJoinRequestRepository.countActiveApprovedRedemptions("code1")).thenReturn(0L);
+
+        assertEquals(1, invitationService.reservedSeats("acme"));
     }
 
     @Test

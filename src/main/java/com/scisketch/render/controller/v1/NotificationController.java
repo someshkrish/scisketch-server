@@ -60,7 +60,7 @@ public class NotificationController {
         Map<String, Object> dto = new HashMap<>();
         dto.put("id", n.getId());
         dto.put("type", n.getType().name());
-        dto.put("message", n.getMessage());
+        dto.put("params", n.getParamsMap());
         dto.put("relatedOrgId", n.getRelatedOrg() != null ? n.getRelatedOrg().getId() : null);
         dto.put("relatedEntityType", n.getRelatedEntityType());
         dto.put("relatedEntityId", n.getRelatedEntityId());

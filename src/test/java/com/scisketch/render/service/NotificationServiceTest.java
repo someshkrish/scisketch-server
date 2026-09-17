@@ -13,6 +13,7 @@ import org.springframework.data.domain.Pageable;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -43,11 +44,11 @@ class NotificationServiceTest {
         org.setId("acme");
 
         Notification n = notificationService.create(recipient, NotificationType.ORG_JOIN_REQUEST,
-                "Ada wants to join Acme Labs", org, "JOIN_REQUEST", "req1");
+                Map.of("requesterName", "Ada", "orgName", "Acme Labs"), org, "JOIN_REQUEST", "req1");
 
         assertEquals(recipient, n.getRecipient());
         assertEquals(NotificationType.ORG_JOIN_REQUEST, n.getType());
-        assertEquals("Ada wants to join Acme Labs", n.getMessage());
+        assertEquals(Map.of("requesterName", "Ada", "orgName", "Acme Labs"), n.getParamsMap());
         assertEquals(org, n.getRelatedOrg());
         assertEquals("JOIN_REQUEST", n.getRelatedEntityType());
         assertEquals("req1", n.getRelatedEntityId());

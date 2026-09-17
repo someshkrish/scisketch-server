@@ -14,5 +14,9 @@ public enum FileCategory {
     PUBLISHED_TEMPLATE,
     UPLOAD,
     EXPORT,
-    ICON
+    ICON,
+    // Platform/account overhead, not user creative content -- avatars and anything
+    // similar in future. Deliberately left out of StorageController's
+    // DISPLAYED_CATEGORIES, same as ICON, so it never counts toward org storage usage.
+    SYSTEM_USAGE
 }

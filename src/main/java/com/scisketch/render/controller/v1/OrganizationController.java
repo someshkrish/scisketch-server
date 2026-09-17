@@ -5,11 +5,15 @@ import com.scisketch.render.modal.MembershipRole;
 import com.scisketch.render.modal.MembershipStatus;
 import com.scisketch.render.modal.OrgJoinRequest;
 import com.scisketch.render.modal.OrgMembership;
+import com.scisketch.render.modal.OrgStaff;
 import com.scisketch.render.modal.Organization;
+import com.scisketch.render.modal.NotificationType;
 import com.scisketch.render.repository.FileAssetRepository;
 import com.scisketch.render.repository.OrgMembershipRepository;
+import com.scisketch.render.repository.OrgStaffRepository;
 import com.scisketch.render.repository.OrganizationRepository;
 import com.scisketch.render.service.InvitationService;
+import com.scisketch.render.service.NotificationService;
 import com.scisketch.render.service.OrganizationService;
 import com.scisketch.render.service.PlanCatalog;
 import com.scisketch.render.service.PlanDefinition;
@@ -25,6 +29,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
@@ -61,23 +66,29 @@ public class OrganizationController {
 
     private final OrganizationRepository organizationRepository;
     private final OrgMembershipRepository orgMembershipRepository;
+    private final OrgStaffRepository orgStaffRepository;
     private final FileAssetRepository fileAssetRepository;
     private final PlanCatalog planCatalog;
     private final OrganizationService organizationService;
     private final InvitationService invitationService;
+    private final NotificationService notificationService;
 
     public OrganizationController(OrganizationRepository organizationRepository,
             OrgMembershipRepository orgMembershipRepository,
+            OrgStaffRepository orgStaffRepository,
             FileAssetRepository fileAssetRepository,
             PlanCatalog planCatalog,
             OrganizationService organizationService,
-            InvitationService invitationService) {
+            InvitationService invitationService,
+            NotificationService notificationService) {
         this.organizationRepository = organizationRepository;
         this.orgMembershipRepository = orgMembershipRepository;
+        this.orgStaffRepository = orgStaffRepository;
         this.fileAssetRepository = fileAssetRepository;
         this.planCatalog = planCatalog;
         this.organizationService = organizationService;
         this.invitationService = invitationService;
+        this.notificationService = notificationService;
     }
 
     @GetMapping("/me/memberships")
@@ -296,6 +307,103 @@ public class OrganizationController {
             dto.put("id", target.getUser().getId());
             dto.put("role", target.getRole().name());
             return ResponseEntity.ok(dto);
+        } catch (ResponseStatusException e) {
+            return ResponseEntity.status(e.getStatusCode())
+                    .body(Map.of("error", e.getReason() != null ? e.getReason() : "Request failed"));
+        }
+    }
+
+    /**
+     * Removes a member from the org — OWNER-only, same permission model as
+     * {@link #updateMemberRole}: an ADMIN can view the members list but not act on
+     * anyone in it, and the OWNER can't be removed through this endpoint (there's no
+     * ownership-transfer flow yet, so removing the owner would orphan the org). Use
+     * {@link #leaveOrganization} to remove yourself instead — this endpoint refuses
+     * a caller acting on their own membership so the two flows (and their different
+     * rules) never overlap.
+     *
+     * <p>Soft-deletes: flips status to REMOVED and stamps removedAt rather than
+     * deleting the row, consistent with every other revocation in this codebase
+     * (see AccessControlService). Also drops any {@link OrgStaff} grant the member
+     * held for this org — leaving it behind would let a removed member keep the
+     * legacy admin panel / licensing bypass for an org they're no longer part of.
+     * Notifies the removed member ({@link NotificationType#ORG_MEMBER_REMOVED}) so
+     * they learn about it even if they're not looking at this org right now.</p>
+     */
+    @DeleteMapping("/{orgId}/members/{userId}")
+    @Transactional
+    public ResponseEntity<?> removeMember(
+            @AuthenticationPrincipal String callerId,
+            @PathVariable String orgId,
+            @PathVariable String userId) {
+        try {
+            OrgMembership caller = organizationService.requireManagerMembership(callerId, orgId);
+            if (caller.getRole() != MembershipRole.OWNER) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the organization owner can remove members");
+            }
+            if (callerId.equals(userId)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Use the leave-organization action to remove yourself");
+            }
+
+            OrgMembership target = orgMembershipRepository.findByOrg_IdAndUser_Id(orgId, userId)
+                    .filter(m -> m.getStatus() == MembershipStatus.ACTIVE)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Member not found"));
+            if (target.getRole() == MembershipRole.OWNER) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot remove the organization owner");
+            }
+
+            target.setStatus(MembershipStatus.REMOVED);
+            target.setRemovedAt(LocalDateTime.now());
+            orgMembershipRepository.save(target);
+            orgStaffRepository.findByOrg_IdAndUser_Id(orgId, userId).ifPresent(orgStaffRepository::delete);
+
+            notificationService.create(target.getUser(), NotificationType.ORG_MEMBER_REMOVED,
+                    Map.of("orgName", target.getOrg().getName()), target.getOrg(), "MEMBERSHIP", target.getId());
+
+            return ResponseEntity.ok(Map.of("success", true));
+        } catch (ResponseStatusException e) {
+            return ResponseEntity.status(e.getStatusCode())
+                    .body(Map.of("error", e.getReason() != null ? e.getReason() : "Request failed"));
+        }
+    }
+
+    /**
+     * Lets the caller leave an org they belong to — any active role (ADMIN or
+     * MEMBER) may call this for themselves, unlike {@link #removeMember} which is
+     * OWNER-acting-on-someone-else only. Two cases are refused, both because there's
+     * no ownership-transfer flow yet: the org is the caller's home workspace (created
+     * at signup, always OWNER/ACTIVE for the life of the account — see OrgMembership's
+     * docstring), or the caller is that org's OWNER outright.
+     *
+     * <p>Notifies every remaining OWNER/ADMIN of the org ({@link NotificationType#ORG_MEMBER_LEFT}) --
+     * queried after the leaver's own row is already saved as REMOVED, so the leaver (even if
+     * they were an ADMIN) is never one of their own recipients.</p>
+     */
+    @DeleteMapping("/{orgId}/leave")
+    @Transactional
+    public ResponseEntity<?> leaveOrganization(@AuthenticationPrincipal String userId, @PathVariable String orgId) {
+        try {
+            OrgMembership membership = organizationService.requireActiveMembership(userId, orgId);
+            if (membership.isHomeOrg()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "You can't leave your home workspace");
+            }
+            if (membership.getRole() == MembershipRole.OWNER) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Transfer ownership before leaving this organization");
+            }
+
+            membership.setStatus(MembershipStatus.REMOVED);
+            membership.setRemovedAt(LocalDateTime.now());
+            orgMembershipRepository.save(membership);
+            orgStaffRepository.findByOrg_IdAndUser_Id(orgId, userId).ifPresent(orgStaffRepository::delete);
+
+            Organization org = membership.getOrg();
+            Map<String, String> params = Map.of("orgName", org.getName(), "memberName", membership.getUser().getDisplayName());
+            orgMembershipRepository.findByOrg_IdAndStatus(orgId, MembershipStatus.ACTIVE).stream()
+                    .filter(m -> m.getRole() == MembershipRole.OWNER || m.getRole() == MembershipRole.ADMIN)
+                    .forEach(manager -> notificationService.create(manager.getUser(), NotificationType.ORG_MEMBER_LEFT,
+                            params, org, "MEMBERSHIP", membership.getId()));
+
+            return ResponseEntity.ok(Map.of("success", true));
         } catch (ResponseStatusException e) {
             return ResponseEntity.status(e.getStatusCode())
                     .body(Map.of("error", e.getReason() != null ? e.getReason() : "Request failed"));

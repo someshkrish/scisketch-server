@@ -25,6 +25,7 @@ import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Org join-code invitations: an OWNER/ADMIN generates a 6-character code, shares
@@ -147,7 +148,7 @@ public class InvitationService {
                 .filter(code -> code.getExpiresAt().isAfter(LocalDateTime.now()))
                 .map(code -> {
                     long redeemed = orgJoinRequestRepository.countByInviteCode_IdAndStatus(code.getId(), JoinRequestStatus.PENDING)
-                            + orgJoinRequestRepository.countByInviteCode_IdAndStatus(code.getId(), JoinRequestStatus.APPROVED);
+                            + orgJoinRequestRepository.countActiveApprovedRedemptions(code.getId());
                     return new ActiveCodeStatus(true, code.getAllocation(), redeemed, code.getExpiresAt(), code.getCodeEncoded());
                 })
                 .orElse(new ActiveCodeStatus(false, null, null, null, null));
@@ -182,7 +183,7 @@ public class InvitationService {
         }
 
         long redemptions = orgJoinRequestRepository.countByInviteCode_IdAndStatus(code.getId(), JoinRequestStatus.PENDING)
-                + orgJoinRequestRepository.countByInviteCode_IdAndStatus(code.getId(), JoinRequestStatus.APPROVED);
+                + orgJoinRequestRepository.countActiveApprovedRedemptions(code.getId());
         if (redemptions >= code.getAllocation()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "This invite code has reached its limit");
         }
@@ -214,14 +215,16 @@ public class InvitationService {
 
     /** Seats held by the org's active invite code that haven't yet converted into
      * real ACTIVE memberships -- the code's full allocation is reserved the
-     * moment it's generated (see generateCode), and each APPROVED redemption
-     * shrinks the reservation by one as it becomes a real "used" seat instead.
-     * 0 once the code is revoked/expired (no active code == nothing reserved). */
+     * moment it's generated (see generateCode), and each currently-active APPROVED
+     * redemption shrinks the reservation by one as it becomes a real "used" seat
+     * instead (see countActiveApprovedRedemptions -- a redemption whose member was
+     * since removed/left frees its seat back here too). 0 once the code is
+     * revoked/expired (no active code == nothing reserved). */
     public int reservedSeats(String orgId) {
         return orgInviteCodeRepository.findByOrg_IdAndRevokedAtIsNull(orgId)
                 .filter(code -> code.getExpiresAt().isAfter(LocalDateTime.now()))
                 .map(code -> {
-                    long approved = orgJoinRequestRepository.countByInviteCode_IdAndStatus(code.getId(), JoinRequestStatus.APPROVED);
+                    long approved = orgJoinRequestRepository.countActiveApprovedRedemptions(code.getId());
                     return Math.max(0, code.getAllocation() - (int) approved);
                 })
                 .orElse(0);
@@ -284,9 +287,9 @@ public class InvitationService {
                 .stream()
                 .filter(m -> m.getRole() == MembershipRole.OWNER || m.getRole() == MembershipRole.ADMIN)
                 .toList();
-        String message = requestingUser.getDisplayName() + " wants to join " + org.getName();
+        Map<String, String> params = Map.of("requesterName", requestingUser.getDisplayName(), "orgName", org.getName());
         for (OrgMembership manager : managers) {
-            notificationService.create(manager.getUser(), NotificationType.ORG_JOIN_REQUEST, message,
+            notificationService.create(manager.getUser(), NotificationType.ORG_JOIN_REQUEST, params,
                     org, "JOIN_REQUEST", requestId);
         }
     }
@@ -294,10 +297,8 @@ public class InvitationService {
     private void notifyRequester(OrgJoinRequest request, boolean approved) {
         Organization org = request.getOrg();
         NotificationType type = approved ? NotificationType.ORG_JOIN_APPROVED : NotificationType.ORG_JOIN_REJECTED;
-        String message = approved
-                ? "Your request to join " + org.getName() + " was approved"
-                : "Your request to join " + org.getName() + " was rejected";
-        notificationService.create(request.getRequestingUser(), type, message, org, "JOIN_REQUEST", request.getId());
+        Map<String, String> params = Map.of("orgName", org.getName());
+        notificationService.create(request.getRequestingUser(), type, params, org, "JOIN_REQUEST", request.getId());
     }
 
     private static String sha256Hex(String value) {

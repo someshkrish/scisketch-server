@@ -26,6 +26,21 @@ public interface OrgJoinRequestRepository extends JpaRepository<OrgJoinRequest, 
      * to compute reserved seats for the License page (allocation - APPROVED). */
     long countByInviteCode_IdAndStatus(String inviteCodeId, JoinRequestStatus status);
 
+    /** Same idea as {@link #countByInviteCode_IdAndStatus} with status=APPROVED, but
+     * only counts a redemption while the membership it produced is still ACTIVE --
+     * once an OWNER removes that member (or they leave), the seat they held frees
+     * back to the code even though the {@link OrgJoinRequest} itself stays APPROVED
+     * forever as a historical record of what was decided. {@code OrgMembership} has
+     * no FK back to the request that created it, so this correlates the two by
+     * (org, requestingUser) instead. Every APPROVED-seat-limit check below should
+     * use this, not the raw status count, or a removed/left member's seat never
+     * gets released back to their invite code. */
+    @Query("SELECT COUNT(jr) FROM OrgJoinRequest jr " +
+            "WHERE jr.inviteCode.id = :inviteCodeId AND jr.status = com.scisketch.render.modal.JoinRequestStatus.APPROVED " +
+            "AND EXISTS (SELECT 1 FROM OrgMembership m WHERE m.org = jr.org AND m.user = jr.requestingUser " +
+            "AND m.status = com.scisketch.render.modal.MembershipStatus.ACTIVE)")
+    long countActiveApprovedRedemptions(@Param("inviteCodeId") String inviteCodeId);
+
     /** Conditional update (compare-and-swap on status) so two admins deciding the
      * same request at once can't both "win" — the loser's update affects 0 rows
      * instead of silently overwriting the first decision. {@code decider} only

@@ -16,6 +16,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import java.util.List;
 import java.util.Optional;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
@@ -50,6 +51,7 @@ class AuthServiceTest {
         OrganizationRepository organizationRepository = mock(OrganizationRepository.class);
         RevokedTokenService revokedTokenService = mock(RevokedTokenService.class);
         UserSessionStateRepository userSessionStateRepository = mock(UserSessionStateRepository.class);
+        FileService fileService = mock(FileService.class);
 
         when(usersRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(userIdentityRepository.findByUserOrderByCreatedAtAsc(any())).thenReturn(List.of());
@@ -58,16 +60,27 @@ class AuthServiceTest {
 
         authService = new AuthService(usersRepository, passwordRepository, userIdentityRepository,
                 passwordEncoder, jwtCookieService, organizationService, orgStaffRepository,
-                orgMembershipRepository, organizationRepository, revokedTokenService, userSessionStateRepository);
+                orgMembershipRepository, organizationRepository, revokedTokenService, userSessionStateRepository,
+                fileService);
     }
 
     @Test
     void registerManualAccountCreatesAHomeOrg() {
         when(usersRepository.existsByEmailIgnoreCase(any())).thenReturn(false);
 
-        authService.registerManualAccount("Ada", "ada@example.com", "password123");
+        authService.registerManualAccount("Ada", "ada@example.com", "Tr0ub4dor&Zeta9");
 
         verify(organizationService).createHomeOrgFor(any(Users.class));
+    }
+
+    @Test
+    void registerManualAccountRejectsAWeakPassword() {
+        when(usersRepository.existsByEmailIgnoreCase(any())).thenReturn(false);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> authService.registerManualAccount("Ada", "ada@example.com", "password123"));
+
+        verify(organizationService, never()).createHomeOrgFor(any());
     }
 
     @Test
