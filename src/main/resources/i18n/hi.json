@@ -751,6 +751,8 @@
   "sketch.morePanel.tool.shapes.label": "शेप्स",
   "sketch.morePanel.tool.text.description": "टेक्स्ट इंसर्शन पैनल खोलें",
   "sketch.morePanel.tool.text.label": "टेक्स्ट",
+  "sketch.offline.beforeUnloadNoNetwork": "आपके पास सेव न हुए बदलाव हैं. कोई नेटवर्क कनेक्शन नहीं है — यदि आप छोड़ते हैं तो आपके बदलाव खो जाएंगे.",
+  "sketch.offline.beforeUnloadWillSave": "आपके पास सेव न हुए बदलाव हैं. हम उन्हें सेव करने का प्रयास करेंगे.",
   "sketch.offline.discardAndLeave": "छोड़ें और डिस्कार्ड करें",
   "sketch.offline.leaveWithoutNetwork": "कोई नेटवर्क कनेक्शन नहीं है. यदि आप अभी छोड़ते हैं तो आपके बदलाव खो जाएंगे.",
   "sketch.offline.noNetworkConnection": "कोई नेटवर्क कनेक्शन नहीं",

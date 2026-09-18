@@ -751,6 +751,8 @@
   "sketch.morePanel.tool.shapes.label": "வடிவங்கள்",
   "sketch.morePanel.tool.text.description": "உரை செருகும் பலகத்தைத் திற",
   "sketch.morePanel.tool.text.label": "உரை",
+  "sketch.offline.beforeUnloadNoNetwork": "உங்களிடம் சேமிக்கப்படாத மாற்றங்கள் உள்ளன. நெட்வொர்க் இணைப்பு இல்லை — நீங்கள் வெளியேறினால் உங்கள் மாற்றங்கள் இழக்கப்படும்.",
+  "sketch.offline.beforeUnloadWillSave": "உங்களிடம் சேமிக்கப்படாத மாற்றங்கள் உள்ளன. அவற்றை சேமிக்க முயற்சிப்போம்.",
   "sketch.offline.discardAndLeave": "நிராகரித்து வெளியேறு",
   "sketch.offline.leaveWithoutNetwork": "நெட்வொர்க் இணைப்பு இல்லை. நீங்கள் இப்போது வெளியேறினால் உங்கள் மாற்றங்கள் இழக்கப்படும்.",
   "sketch.offline.noNetworkConnection": "நெட்வொர்க் இணைப்பு இல்லை",

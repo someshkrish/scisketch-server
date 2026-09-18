@@ -751,6 +751,8 @@
   "sketch.morePanel.tool.shapes.label": "Shapes",
   "sketch.morePanel.tool.text.description": "Open text insertion panel",
   "sketch.morePanel.tool.text.label": "Text",
+  "sketch.offline.beforeUnloadNoNetwork": "You have unsaved changes. There is no network connection — your changes will be lost if you leave.",
+  "sketch.offline.beforeUnloadWillSave": "You have unsaved changes. We will try to save them.",
   "sketch.offline.discardAndLeave": "Discard & leave",
   "sketch.offline.leaveWithoutNetwork": "There is no network connection. Your changes will be lost if you leave now.",
   "sketch.offline.noNetworkConnection": "No network connection",
