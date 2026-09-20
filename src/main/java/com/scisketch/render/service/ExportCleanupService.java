@@ -56,5 +56,17 @@ public class ExportCleanupService {
         if (cleaned > 0) {
             LOGGER.info("Cleaned up " + cleaned + " expired export job(s)");
         }
+        failStuckDeliveries(cutoff);
+    }
+
+    /** A delivery that never finished (crash/restart mid-upload) must not read as in-progress forever. */
+    private void failStuckDeliveries(LocalDateTime cutoff) {
+        for (ExportJob job : exportJobRepository.findByStatusAndUpdatedAtBefore(CloudDeliveryService.DELIVERING, cutoff)) {
+            job.setStatus("FAILED");
+            job.setCloudErrorCode("CLOUD_DELIVERY_TIMEOUT");
+            job.setErrorMessage("Saving to your cloud account took too long. Please try again.");
+            job.setCompletedAt(LocalDateTime.now());
+            exportJobRepository.save(job);
+        }
     }
 }

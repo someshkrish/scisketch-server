@@ -280,6 +280,23 @@ class CloudConnectionServiceTest {
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> service.getValidAccessToken(user, CloudProvider.GOOGLE_DRIVE));
         assertTrue(String.valueOf(ex.getReason()).contains("CLOUD_AUTH_EXPIRED"));
+        verify(connectionRepository).delete(conn);
+    }
+
+    @Test
+    void expiredTokenWithNoRefreshTokenDropsTheConnection() {
+        CloudStorageConnection conn = new CloudStorageConnection();
+        conn.setUser(user);
+        conn.setProvider(CloudProvider.GOOGLE_DRIVE);
+        conn.setAccessTokenEnc(tokenCipher.encrypt("old"));
+        conn.setExpiresAt(java.time.LocalDateTime.now().minusMinutes(5));
+        when(connectionRepository.findByUserAndProvider(user, CloudProvider.GOOGLE_DRIVE))
+                .thenReturn(java.util.Optional.of(conn));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.getValidAccessToken(user, CloudProvider.GOOGLE_DRIVE));
+        assertTrue(String.valueOf(ex.getReason()).contains("CLOUD_AUTH_EXPIRED"));
+        verify(connectionRepository).delete(conn);
     }
 
     @Test
@@ -313,5 +330,133 @@ class CloudConnectionServiceTest {
             assertFalse(row.containsKey("accessTokenEnc"));
             assertFalse(row.containsKey("refreshTokenEnc"));
         }
+    }
+
+    private void configureMicrosoft() throws Exception {
+        for (String[] f : new String[][]{{"microsoftClientId", "ms-client"}, {"microsoftClientSecret", "ms-secret"},
+                {"baseUrl", "http://localhost:3000/api"}}) {
+            java.lang.reflect.Field field = CloudConnectionService.class.getDeclaredField(f[0]);
+            field.setAccessible(true);
+            field.set(service, f[1]);
+        }
+    }
+
+    @Test
+    void onedriveConnectUrlUsesMicrosoftWithFilesReadWriteAndItsOwnCallback() throws Exception {
+        configureMicrosoft();
+        String url = service.buildConnectUrl(user, "/dashboard/account", CloudProvider.ONEDRIVE);
+        assertTrue(url.startsWith(CloudConnectionService.MS_AUTH_URL + "?"));
+        assertTrue(url.contains("client_id=ms-client"));
+        assertTrue(url.contains("Files.ReadWrite"));
+        assertTrue(url.contains("offline_access"));
+        assertTrue(url.contains(java.net.URLEncoder.encode("http://localhost:3000/api/cloud/v1/onedrive/callback",
+                java.nio.charset.StandardCharsets.UTF_8)));
+    }
+
+    @Test
+    void theStateBindsTheProviderSoAGoogleStateCannotCompleteOneDrive() throws Exception {
+        configureMicrosoft();
+        String url = service.buildConnectUrl(user, "/dashboard/account", CloudProvider.ONEDRIVE);
+        String state = java.net.URLDecoder.decode(url.substring(url.indexOf("state=") + 6), java.nio.charset.StandardCharsets.UTF_8);
+        assertEquals("ONEDRIVE", service.verifyState(state).get("provider"));
+    }
+
+    @Test
+    void onedriveExchangeStoresEncryptedTokensAndTakesTheEmailFromPreferredUsername() throws Exception {
+        configureMicrosoft();
+        when(connectionRepository.findByUserAndProvider(user, CloudProvider.ONEDRIVE)).thenReturn(java.util.Optional.empty());
+        String idToken = "h." + Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("{\"preferred_username\":\"me@outlook.com\"}".getBytes()) + ".s";
+        mockServer.expect(requestTo(CloudConnectionService.MS_TOKEN_URL))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.content().string(
+                        org.hamcrest.Matchers.containsString("client_id=ms-client")))
+                .andRespond(withSuccess("{\"access_token\":\"ms-access\",\"refresh_token\":\"ms-refresh\","
+                        + "\"expires_in\":3600,\"scope\":\"Files.ReadWrite\",\"id_token\":\"" + idToken + "\"}",
+                        MediaType.APPLICATION_JSON));
+
+        service.completeConnection(user, CloudProvider.ONEDRIVE, "code");
+
+        org.mockito.ArgumentCaptor<CloudStorageConnection> saved = org.mockito.ArgumentCaptor.forClass(CloudStorageConnection.class);
+        verify(connectionRepository).save(saved.capture());
+        CloudStorageConnection conn = saved.getValue();
+        assertEquals(CloudProvider.ONEDRIVE, conn.getProvider());
+        assertEquals("me@outlook.com", conn.getAccountEmail());
+        assertNotEquals("ms-access", conn.getAccessTokenEnc());
+        assertEquals("ms-refresh", tokenCipher.decrypt(conn.getRefreshTokenEnc()));
+    }
+
+    @Test
+    void onedriveRefreshHitsTheMicrosoftEndpointAndKeepsTheRotatedRefreshToken() throws Exception {
+        configureMicrosoft();
+        CloudStorageConnection conn = new CloudStorageConnection();
+        conn.setUser(user);
+        conn.setProvider(CloudProvider.ONEDRIVE);
+        conn.setAccessTokenEnc(tokenCipher.encrypt("old"));
+        conn.setRefreshTokenEnc(tokenCipher.encrypt("refresh-1"));
+        conn.setExpiresAt(java.time.LocalDateTime.now().minusMinutes(5));
+        when(connectionRepository.findByUserAndProvider(user, CloudProvider.ONEDRIVE)).thenReturn(java.util.Optional.of(conn));
+        mockServer.expect(requestTo(CloudConnectionService.MS_TOKEN_URL))
+                .andRespond(withSuccess("{\"access_token\":\"fresh\",\"refresh_token\":\"refresh-2\",\"expires_in\":3600}",
+                        MediaType.APPLICATION_JSON));
+
+        assertEquals("fresh", service.getValidAccessToken(user, CloudProvider.ONEDRIVE));
+        assertEquals("refresh-2", tokenCipher.decrypt(conn.getRefreshTokenEnc()));
+    }
+
+    @Test
+    void disconnectingOneDriveDoesNotCallGoogleRevoke() {
+        CloudStorageConnection conn = new CloudStorageConnection();
+        conn.setUser(user);
+        conn.setProvider(CloudProvider.ONEDRIVE);
+        conn.setAccessTokenEnc(tokenCipher.encrypt("access"));
+        when(connectionRepository.findByUserAndProvider(user, CloudProvider.ONEDRIVE)).thenReturn(java.util.Optional.of(conn));
+
+        service.disconnect(user, CloudProvider.ONEDRIVE);
+
+        verify(connectionRepository).delete(conn);
+        mockServer.verify();
+    }
+
+    private CloudStorageConnection connection(String id, CloudProvider provider, boolean preferred) {
+        CloudStorageConnection c = new CloudStorageConnection();
+        c.setId(id);
+        c.setUser(user);
+        c.setProvider(provider);
+        c.setPreferredForSlides(preferred);
+        return c;
+    }
+
+    @Test
+    void choosingASlidesProviderFlagsThatConnectionAndClearsTheOther() {
+        CloudStorageConnection google = connection("g", CloudProvider.GOOGLE_DRIVE, true);
+        CloudStorageConnection onedrive = connection("o", CloudProvider.ONEDRIVE, false);
+        when(connectionRepository.findByUserAndProvider(user, CloudProvider.ONEDRIVE)).thenReturn(java.util.Optional.of(onedrive));
+        when(connectionRepository.findByUser(user)).thenReturn(List.of(google, onedrive));
+
+        service.setSlidesProvider(user, CloudProvider.ONEDRIVE);
+
+        assertTrue(onedrive.isPreferredForSlides());
+        assertFalse(google.isPreferredForSlides());
+    }
+
+    @Test
+    void choosingAProviderThatIsNotConnectedIs409() {
+        when(connectionRepository.findByUserAndProvider(user, CloudProvider.ONEDRIVE)).thenReturn(java.util.Optional.empty());
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.setSlidesProvider(user, CloudProvider.ONEDRIVE));
+        assertEquals("CLOUD_NOT_CONNECTED", ex.getReason());
+    }
+
+    @Test
+    void theConnectionsListingReportsThePreferredProvider() {
+        when(connectionRepository.findByUserAndProvider(user, CloudProvider.GOOGLE_DRIVE))
+                .thenReturn(java.util.Optional.of(connection("g", CloudProvider.GOOGLE_DRIVE, true)));
+        when(connectionRepository.findByUserAndProvider(user, CloudProvider.ONEDRIVE)).thenReturn(java.util.Optional.empty());
+
+        List<Map<String, Object>> rows = service.listConnections(user);
+
+        assertEquals(true, rows.get(0).get("preferredForSlides"));
+        assertEquals(false, rows.get(1).get("preferredForSlides"));
     }
 }

@@ -37,6 +37,11 @@ public class CloudStorageConnection {
     @Column(name = "expires_at")
     private LocalDateTime expiresAt;
 
+    // Nullable to Hibernate for the same reason as ExportJob.destination (dev ddl-auto cannot add a
+    // NOT NULL column to populated tables); V21 is NOT NULL DEFAULT false and null reads as false.
+    @Column(name = "preferred_for_slides")
+    private Boolean preferredForSlides = false;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
@@ -81,6 +86,9 @@ public class CloudStorageConnection {
 
     public LocalDateTime getExpiresAt() { return expiresAt; }
     public void setExpiresAt(LocalDateTime expiresAt) { this.expiresAt = expiresAt; }
+
+    public boolean isPreferredForSlides() { return Boolean.TRUE.equals(preferredForSlides); }
+    public void setPreferredForSlides(boolean preferredForSlides) { this.preferredForSlides = preferredForSlides; }
 
     public LocalDateTime getCreatedAt() { return createdAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }

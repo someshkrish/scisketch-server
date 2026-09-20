@@ -7,6 +7,8 @@ import com.scisketch.render.repository.ExportJobRepository;
 import com.scisketch.render.repository.SketchRepository;
 import com.scisketch.render.repository.UsersRepository;
 import com.scisketch.render.filter.access.PublicEndpoint;
+import com.scisketch.render.service.CloudDestinationService;
+import com.scisketch.render.service.CloudRequestException;
 import com.scisketch.render.service.ExportService;
 import com.scisketch.render.service.FileService;
 import org.springframework.core.io.Resource;
@@ -34,17 +36,20 @@ public class ExportController {
     private final SketchRepository sketchRepository;
     private final UsersRepository usersRepository;
     private final FileService fileService;
+    private final CloudDestinationService cloudDestinationService;
 
     public ExportController(ExportService exportService,
                             ExportJobRepository exportJobRepository,
                             SketchRepository sketchRepository,
                             UsersRepository usersRepository,
-                            FileService fileService) {
+                            FileService fileService,
+                            CloudDestinationService cloudDestinationService) {
         this.exportService = exportService;
         this.exportJobRepository = exportJobRepository;
         this.sketchRepository = sketchRepository;
         this.usersRepository = usersRepository;
         this.fileService = fileService;
+        this.cloudDestinationService = cloudDestinationService;
     }
 
     @PostMapping("/{sketchId}/exports")
@@ -66,12 +71,20 @@ public class ExportController {
             }
 
 
-            ExportJob job = exportService.createExportJob(sketch, user, format, slideIds, exportOptions);
+            // Resolved BEFORE the job exists so a missing connection/folder is a clean 4xx with a
+            // machine-readable code, not a FAILED job.
+            CloudDestinationService.CloudDestination destination = cloudDestinationService
+                    .resolve(sketch, user, format, (String) body.get("destination"), body.get("cloudFolder"))
+                    .orElse(null);
+
+            ExportJob job = exportService.createExportJob(sketch, user, format, slideIds, exportOptions, destination);
 
             return ResponseEntity.accepted().body(Map.of(
                     "jobId", job.getId(),
                     "status", job.getStatus()
             ));
+        } catch (CloudRequestException e) {
+            return ResponseEntity.status(e.getStatus()).body(Map.of("code", e.getCode(), "error", e.getMessage()));
         } catch (ResponseStatusException e) {
             throw e;
         } catch (Exception e) {
@@ -90,7 +103,7 @@ public class ExportController {
                     .orElseThrow(() -> new ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND, "Job not found"));
 
             String downloadUrl = null;
-            if ("COMPLETED".equalsIgnoreCase(job.getStatus()) && job.getResultFile() != null) {
+            if (!job.isCloudDestination() && "COMPLETED".equalsIgnoreCase(job.getStatus()) && job.getResultFile() != null) {
                 downloadUrl = fileService.presignedDownloadUrl(
                         job.getResultFile().getId(),
                         job.getResultFilename(),
@@ -103,7 +116,10 @@ public class ExportController {
                     "status", job.getStatus(),
                     "format", job.getFormat(),
                     "downloadUrl", downloadUrl != null ? downloadUrl : "",
-                    "errorMessage", job.getErrorMessage() != null ? job.getErrorMessage() : ""
+                    "errorMessage", job.getErrorMessage() != null ? job.getErrorMessage() : "",
+                    "destination", job.getDestination(),
+                    "externalFileUrl", job.getExternalFileUrl() != null ? job.getExternalFileUrl() : "",
+                    "cloudErrorCode", job.getCloudErrorCode() != null ? job.getCloudErrorCode() : ""
             ));
         } catch (ResponseStatusException e) {
             throw e;

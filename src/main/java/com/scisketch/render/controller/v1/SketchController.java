@@ -13,6 +13,7 @@ import com.scisketch.render.repository.SketchRepository;
 import com.scisketch.render.repository.UsersRepository;
 import com.scisketch.render.repository.GraphRepository;
 import com.scisketch.render.modal.Folder;
+import com.scisketch.render.repository.CloudExportTargetRepository;
 import com.scisketch.render.repository.ExportJobRepository;
 import com.scisketch.render.repository.FolderRepository;
 import com.scisketch.render.repository.PublishedSketchRepository;
@@ -56,6 +57,7 @@ public class SketchController {
     private final SketchRepository sketchRepository;
     private final UsersRepository usersRepository;
     private final ExportJobRepository exportJobRepository;
+    private final CloudExportTargetRepository cloudExportTargetRepository;
     private final FolderRepository folderRepository;
     private final GraphRepository graphRepository;
     private final SketchMetaRepository sketchMetaRepository;
@@ -70,6 +72,7 @@ public class SketchController {
     public SketchController(SketchRepository sketchRepository,
                             UsersRepository usersRepository,
                             ExportJobRepository exportJobRepository,
+                            CloudExportTargetRepository cloudExportTargetRepository,
                             FolderRepository folderRepository,
                             GraphRepository graphRepository,
                             SketchMetaRepository sketchMetaRepository,
@@ -82,6 +85,7 @@ public class SketchController {
         this.sketchRepository = sketchRepository;
         this.usersRepository = usersRepository;
         this.exportJobRepository = exportJobRepository;
+        this.cloudExportTargetRepository = cloudExportTargetRepository;
         this.folderRepository = folderRepository;
         this.graphRepository = graphRepository;
         this.sketchMetaRepository = sketchMetaRepository;
@@ -400,6 +404,7 @@ public class SketchController {
 
             // 1. Rows pointing at the sketch.
             exportJobRepository.deleteBySketch(sketch);
+            cloudExportTargetRepository.deleteBySketch(sketch);
             sketchMetaRepository.deleteBySketchId(id);
 
             // 2. The sketch itself -- this is what releases file_id / thumbnail_file_id.

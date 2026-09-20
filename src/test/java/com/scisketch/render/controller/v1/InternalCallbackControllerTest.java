@@ -8,6 +8,7 @@ import com.scisketch.render.modal.Users;
 import com.scisketch.render.repository.ExportJobRepository;
 import com.scisketch.render.repository.PublishedSketchRepository;
 import com.scisketch.render.repository.SketchRepository;
+import com.scisketch.render.service.CloudDeliveryService;
 import com.scisketch.render.service.FileService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -47,6 +48,7 @@ class InternalCallbackControllerTest {
     private SketchRepository sketchRepository;
     private PublishedSketchRepository publishedSketchRepository;
     private FileService fileService;
+    private CloudDeliveryService cloudDeliveryService;
     private InternalCallbackController controller;
 
     @BeforeEach
@@ -55,8 +57,9 @@ class InternalCallbackControllerTest {
         sketchRepository = mock(SketchRepository.class);
         publishedSketchRepository = mock(PublishedSketchRepository.class);
         fileService = mock(FileService.class);
+        cloudDeliveryService = mock(CloudDeliveryService.class);
         controller = new InternalCallbackController(exportJobRepository, sketchRepository,
-                publishedSketchRepository, fileService);
+                publishedSketchRepository, fileService, cloudDeliveryService);
         ReflectionTestUtils.setField(controller, "assetsBucket", "protein-assets");
         ReflectionTestUtils.setField(controller, "downloadBucket", "sketch-download");
     }
@@ -134,6 +137,51 @@ class InternalCallbackControllerTest {
         assertEquals("x.pdf", job.getResultFilename());
         assertEquals("application/pdf", job.getContentType());
         verify(exportJobRepository).save(job);
+    }
+
+    @Test
+    void downloadExportCompletionNeverTriggersCloudDelivery() {
+        ExportJob job = jobWithId("j1");
+        when(exportJobRepository.findById("j1")).thenReturn(Optional.of(job));
+        when(fileService.registerExisting(any(), any(), anyLong(), any(), any(), any())).thenReturn(new FileAsset());
+
+        controller.handleExportCallback(Map.of("jobId", "j1", "status", "COMPLETED",
+                "result", Map.of("s3Key", "exports/j1/x.pdf", "contentType", "application/pdf",
+                        "sizeBytes", 100, "filename", "x.pdf")));
+
+        assertEquals("COMPLETED", job.getStatus());
+        verify(cloudDeliveryService, never()).deliverAsync(any());
+    }
+
+    @Test
+    void cloudExportCompletionParksJobInDeliveringAndHandsOffAfterSave() {
+        ExportJob job = jobWithId("j1");
+        job.setDestination("GOOGLE_DRIVE");
+        when(exportJobRepository.findById("j1")).thenReturn(Optional.of(job));
+        when(fileService.registerExisting(any(), any(), anyLong(), any(), any(), any())).thenReturn(new FileAsset());
+
+        ResponseEntity<?> resp = controller.handleExportCallback(Map.of("jobId", "j1", "status", "COMPLETED",
+                "result", Map.of("s3Key", "exports/j1/x.pptx", "contentType", "application/pdf",
+                        "sizeBytes", 100, "filename", "x.pptx")));
+
+        assertEquals(HttpStatus.OK, resp.getStatusCode());
+        assertEquals("DELIVERING", job.getStatus());
+        assertNull(job.getCompletedAt(), "completedAt is set only once delivery finishes");
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(exportJobRepository, cloudDeliveryService);
+        order.verify(exportJobRepository).save(job);
+        order.verify(cloudDeliveryService).deliverAsync("j1");
+    }
+
+    @Test
+    void cloudExportFailureIsNotHandedToDelivery() {
+        ExportJob job = jobWithId("j1");
+        job.setDestination("GOOGLE_DRIVE");
+        when(exportJobRepository.findById("j1")).thenReturn(Optional.of(job));
+
+        controller.handleExportCallback(Map.of("jobId", "j1", "status", "FAILED", "error", "boom"));
+
+        assertEquals("FAILED", job.getStatus());
+        verify(cloudDeliveryService, never()).deliverAsync(any());
     }
 
     @Test

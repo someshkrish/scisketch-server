@@ -4,12 +4,18 @@ import com.scisketch.render.modal.CloudProvider;
 import com.scisketch.render.modal.Users;
 import com.scisketch.render.repository.UsersRepository;
 import com.scisketch.render.service.CloudConnectionService;
+import com.scisketch.render.service.CloudFolderService;
+import com.scisketch.render.service.CloudRequestException;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -28,11 +34,14 @@ import java.util.Map;
 public class CloudConnectionController {
     private final CloudConnectionService cloudConnectionService;
     private final UsersRepository usersRepository;
+    private final CloudFolderService cloudFolderService;
 
     public CloudConnectionController(CloudConnectionService cloudConnectionService,
-                                     UsersRepository usersRepository) {
+                                     UsersRepository usersRepository,
+                                     CloudFolderService cloudFolderService) {
         this.cloudConnectionService = cloudConnectionService;
         this.usersRepository = usersRepository;
+        this.cloudFolderService = cloudFolderService;
     }
 
     @GetMapping("/connections")
@@ -44,9 +53,14 @@ public class CloudConnectionController {
     public void googleConnect(@AuthenticationPrincipal String userId,
                               @RequestParam(value = "returnTo", required = false) String returnTo,
                               HttpServletResponse response) throws IOException {
-        Users user = resolveUser(userId);
-        String safeReturnTo = CloudConnectionService.validateReturnTo(returnTo);
-        response.sendRedirect(cloudConnectionService.buildConnectUrl(user, safeReturnTo));
+        connect(userId, returnTo, CloudProvider.GOOGLE_DRIVE, response);
+    }
+
+    @GetMapping("/onedrive/connect")
+    public void onedriveConnect(@AuthenticationPrincipal String userId,
+                                @RequestParam(value = "returnTo", required = false) String returnTo,
+                                HttpServletResponse response) throws IOException {
+        connect(userId, returnTo, CloudProvider.ONEDRIVE, response);
     }
 
     /**
@@ -58,22 +72,43 @@ public class CloudConnectionController {
                                @RequestParam(value = "code", required = false) String code,
                                @RequestParam(value = "state", required = false) String state,
                                HttpServletResponse response) throws IOException {
+        callback(userId, code, state, CloudProvider.GOOGLE_DRIVE, "google", response);
+    }
+
+    @GetMapping("/onedrive/callback")
+    public void onedriveCallback(@AuthenticationPrincipal String userId,
+                                 @RequestParam(value = "code", required = false) String code,
+                                 @RequestParam(value = "state", required = false) String state,
+                                 HttpServletResponse response) throws IOException {
+        callback(userId, code, state, CloudProvider.ONEDRIVE, "onedrive", response);
+    }
+
+    private void connect(String userId, String returnTo, CloudProvider provider,
+                         HttpServletResponse response) throws IOException {
+        Users user = resolveUser(userId);
+        String safeReturnTo = CloudConnectionService.validateReturnTo(returnTo);
+        response.sendRedirect(cloudConnectionService.buildConnectUrl(user, safeReturnTo, provider));
+    }
+
+    private void callback(String userId, String code, String state, CloudProvider provider, String routeName,
+                          HttpServletResponse response) throws IOException {
         Users user = resolveUser(userId);
         String returnTo;
         try {
             Map<String, Object> claims = cloudConnectionService.verifyState(state);
-            if (!user.getId().equals(claims.get("userId"))) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "State user mismatch");
+            if (!user.getId().equals(claims.get("userId"))
+                    || (claims.get("provider") != null && !provider.name().equals(claims.get("provider")))) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "State mismatch");
             }
             returnTo = CloudConnectionService.validateReturnTo((String) claims.get("returnTo"));
-            cloudConnectionService.completeGoogleConnection(user, code);
+            cloudConnectionService.completeConnection(user, provider, code);
         } catch (RuntimeException ex) {
             response.sendRedirect(cloudConnectionService.redirectToFrontend(
-                    "/dashboard/account", "cloud=error&provider=google"));
+                    "/dashboard/account", "cloud=error&provider=" + routeName));
             return;
         }
         response.sendRedirect(cloudConnectionService.redirectToFrontend(
-                returnTo, "cloud=connected&provider=google"));
+                returnTo, "cloud=connected&provider=" + routeName));
     }
 
     @DeleteMapping("/connections/{provider}")
@@ -82,6 +117,60 @@ public class CloudConnectionController {
         Users user = resolveUser(userId);
         cloudConnectionService.disconnect(user, parseProvider(provider));
         return Map.of("status", "OK");
+    }
+
+    /** OneDrive has no browser-side picker: the client browses folders through this proxy. */
+    @GetMapping("/onedrive/folders")
+    public ResponseEntity<?> onedriveFolders(@AuthenticationPrincipal String userId,
+                                             @RequestParam(value = "parentId", required = false) String parentId) {
+        Users user = resolveUser(userId);
+        try {
+            return ResponseEntity.ok(cloudFolderService.list(user, CloudProvider.ONEDRIVE, parentId));
+        } catch (CloudRequestException e) {
+            return ResponseEntity.status(e.getStatus()).body(Map.of("code", e.getCode(), "error", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/google/folders")
+    public ResponseEntity<?> googleCreateFolder(@AuthenticationPrincipal String userId,
+                                                @RequestBody Map<String, Object> body) {
+        return createFolder(userId, CloudProvider.GOOGLE_DRIVE, body);
+    }
+
+    @PostMapping("/onedrive/folders")
+    public ResponseEntity<?> onedriveCreateFolder(@AuthenticationPrincipal String userId,
+                                                  @RequestBody Map<String, Object> body) {
+        return createFolder(userId, CloudProvider.ONEDRIVE, body);
+    }
+
+    private ResponseEntity<?> createFolder(String userId, CloudProvider provider, Map<String, Object> body) {
+        Users user = resolveUser(userId);
+        try {
+            return ResponseEntity.ok(cloudFolderService.create(user, provider,
+                    body.get("parentId") instanceof String p ? p : null,
+                    body.get("name") instanceof String n ? n : null));
+        } catch (CloudRequestException e) {
+            return ResponseEntity.status(e.getStatus()).body(Map.of("code", e.getCode(), "error", e.getMessage()));
+        }
+    }
+
+    /** Which connected drive Play opens slides in (Account settings). */
+    @PutMapping("/preferences/slides-provider")
+    public ResponseEntity<?> setSlidesProvider(@AuthenticationPrincipal String userId,
+                                               @RequestBody Map<String, Object> body) {
+        Users user = resolveUser(userId);
+        CloudProvider provider;
+        try {
+            provider = CloudProvider.valueOf(String.valueOf(body.get("provider")).toUpperCase());
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("code", "CLOUD_DESTINATION_INVALID", "error", "Unknown provider"));
+        }
+        try {
+            cloudConnectionService.setSlidesProvider(user, provider);
+        } catch (ResponseStatusException e) {
+            return ResponseEntity.status(e.getStatusCode()).body(Map.of("code", String.valueOf(e.getReason()), "error", "Connect this cloud account first"));
+        }
+        return ResponseEntity.ok(Map.of("status", "OK", "provider", provider.name()));
     }
 
     /**

@@ -6,6 +6,7 @@ import com.scisketch.render.modal.Users;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,4 +24,10 @@ public interface ExportJobRepository extends JpaRepository<ExportJob, String> {
     void deleteBySketch(Sketch sketch);
 
     List<ExportJob> findByStatusAndResultFileIsNotNullAndCompletedAtBefore(String status, LocalDateTime cutoff);
+
+    List<ExportJob> findByStatusAndUpdatedAtBefore(String status, LocalDateTime cutoff);
+
+    /** Loads everything cloud delivery needs up front so it can run outside a transaction. */
+    @Query("select j from ExportJob j join fetch j.user join fetch j.sketch left join fetch j.resultFile where j.id = :id")
+    Optional<ExportJob> findWithAssociationsById(@Param("id") String id);
 }

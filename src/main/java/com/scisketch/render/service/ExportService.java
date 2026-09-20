@@ -81,11 +81,23 @@ public class ExportService {
     }
 
     public ExportJob createExportJob(Sketch sketch, Users user, String format, List<String> slideIds, Map<String, Object> exportOptions) {
+        return createExportJob(sketch, user, format, slideIds, exportOptions, null);
+    }
+
+    /** {@code destination} is null for a plain download; otherwise the finished file is delivered to the user's cloud drive. */
+    public ExportJob createExportJob(Sketch sketch, Users user, String format, List<String> slideIds,
+                                     Map<String, Object> exportOptions,
+                                     CloudDestinationService.CloudDestination destination) {
         ExportJob job = new ExportJob();
         job.setSketch(sketch);
         job.setUser(user);
         job.setFormat(format);
         job.setStatus("PENDING");
+        if (destination != null) {
+            job.setDestination(destination.provider().name());
+            job.setCloudFolderId(destination.folderId());
+            job.setCloudFolderName(destination.folderName());
+        }
         job = exportJobRepository.save(job);
 
         boolean isSlideExport = !"csv".equalsIgnoreCase(format) && !"png".equalsIgnoreCase(format) && !"jpeg".equalsIgnoreCase(format);

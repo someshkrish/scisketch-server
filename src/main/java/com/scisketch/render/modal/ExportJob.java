@@ -53,6 +53,23 @@ public class ExportJob {
     @Column(length = 2000)
     private String errorMessage;
 
+    // Deliberately nullable to Hibernate: dev's ddl-auto=update cannot add a NOT NULL column to a
+    // table that already has rows. Prod's V20 migration is NOT NULL DEFAULT 'DOWNLOAD'; null reads as DOWNLOAD.
+    @Column(name = "destination", length = 20)
+    private String destination = "DOWNLOAD";
+
+    @Column(name = "cloud_folder_id", length = 255)
+    private String cloudFolderId;
+
+    @Column(name = "cloud_folder_name", length = 255)
+    private String cloudFolderName;
+
+    @Column(name = "external_file_url", length = 1000)
+    private String externalFileUrl;
+
+    @Column(name = "cloud_error_code", length = 50)
+    private String cloudErrorCode;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
@@ -133,6 +150,23 @@ public class ExportJob {
 
     public LocalDateTime getCompletedAt() { return completedAt; }
     public void setCompletedAt(LocalDateTime completedAt) { this.completedAt = completedAt; }
+
+    public String getDestination() { return destination == null ? "DOWNLOAD" : destination; }
+    public void setDestination(String destination) { this.destination = destination; }
+
+    public boolean isCloudDestination() { return !"DOWNLOAD".equals(getDestination()); }
+
+    public String getCloudFolderId() { return cloudFolderId; }
+    public void setCloudFolderId(String cloudFolderId) { this.cloudFolderId = cloudFolderId; }
+
+    public String getCloudFolderName() { return cloudFolderName; }
+    public void setCloudFolderName(String cloudFolderName) { this.cloudFolderName = cloudFolderName; }
+
+    public String getExternalFileUrl() { return externalFileUrl; }
+    public void setExternalFileUrl(String externalFileUrl) { this.externalFileUrl = externalFileUrl; }
+
+    public String getCloudErrorCode() { return cloudErrorCode; }
+    public void setCloudErrorCode(String cloudErrorCode) { this.cloudErrorCode = cloudErrorCode; }
 
     public LocalDateTime getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(LocalDateTime updatedAt) { this.updatedAt = updatedAt; }

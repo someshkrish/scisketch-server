@@ -44,6 +44,9 @@ public class CloudConnectionService {
     static final String GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
     static final String GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke";
     static final String DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+    static final String MS_AUTH_URL = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
+    static final String MS_TOKEN_URL = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
+    static final String MS_SCOPE = "offline_access User.Read Files.ReadWrite openid email";
 
     private static final long STATE_TTL_SECONDS = 600;
     private static final long EXPIRY_SLACK_SECONDS = 60;
@@ -65,6 +68,12 @@ public class CloudConnectionService {
 
     @Value("${auth.oauth.google.client-secret:}")
     private String googleClientSecret;
+
+    @Value("${auth.oauth.microsoft.client-id:}")
+    private String microsoftClientId = "";
+
+    @Value("${auth.oauth.microsoft.client-secret:}")
+    private String microsoftClientSecret = "";
 
     @Value("${cloud.google.picker-api-key:}")
     private String googlePickerApiKey;
@@ -108,19 +117,39 @@ public class CloudConnectionService {
             connectionRepository.findByUserAndProvider(user, provider).ifPresentOrElse(conn -> {
                 row.put("connected", true);
                 row.put("accountEmail", conn.getAccountEmail());
+                row.put("preferredForSlides", conn.isPreferredForSlides());
             }, () -> {
                 row.put("connected", false);
                 row.put("accountEmail", null);
+                row.put("preferredForSlides", false);
             });
             out.add(row);
         }
         return out;
     }
 
+    /** Marks which connected drive Play opens slides in; exactly one connection per user carries the flag. */
+    @Transactional
+    public void setSlidesProvider(Users user, CloudProvider provider) {
+        CloudStorageConnection chosen = connectionRepository.findByUserAndProvider(user, provider)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "CLOUD_NOT_CONNECTED"));
+        for (CloudStorageConnection conn : connectionRepository.findByUser(user)) {
+            boolean wanted = conn == chosen || conn.getId() != null && conn.getId().equals(chosen.getId());
+            if (conn.isPreferredForSlides() != wanted) {
+                conn.setPreferredForSlides(wanted);
+                connectionRepository.save(conn);
+            }
+        }
+        if (!chosen.isPreferredForSlides()) {
+            chosen.setPreferredForSlides(true);
+            connectionRepository.save(chosen);
+        }
+    }
+
     public boolean isProviderConfigured(CloudProvider provider) {
         return switch (provider) {
             case GOOGLE_DRIVE -> !googleClientId.isBlank() && tokenCipher.isConfigured();
-            case ONEDRIVE -> false; // Phase 6
+            case ONEDRIVE -> !microsoftClientId.isBlank() && tokenCipher.isConfigured();
         };
     }
 
@@ -144,24 +173,43 @@ public class CloudConnectionService {
     // ── OAuth state (signed, bound to user + expiry) ────────────────────
 
     public String buildConnectUrl(Users user, String returnTo) {
-        if (!isProviderConfigured(CloudProvider.GOOGLE_DRIVE)) {
+        return buildConnectUrl(user, returnTo, CloudProvider.GOOGLE_DRIVE);
+    }
+
+    public String buildConnectUrl(Users user, String returnTo, CloudProvider provider) {
+        if (!isProviderConfigured(provider)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "CLOUD_NOT_CONFIGURED");
         }
         String state = signState(Map.of(
                 "userId", user.getId(),
+                "provider", provider.name(),
                 "returnTo", returnTo,
                 "exp", System.currentTimeMillis() / 1000 + STATE_TTL_SECONDS,
                 "nonce", UUID.randomUUID().toString()));
-        String redirectUri = baseUrl + "/cloud/v1/google/callback";
-        return "https://accounts.google.com/o/oauth2/v2/auth"
-                + "?client_id=" + urlEncode(googleClientId)
-                + "&redirect_uri=" + urlEncode(redirectUri)
-                + "&response_type=code"
-                + "&scope=" + urlEncode(DRIVE_FILE_SCOPE + " openid email")
-                + "&access_type=offline"
-                + "&prompt=consent"
-                + "&include_granted_scopes=true"
-                + "&state=" + urlEncode(state);
+        String redirectUri = callbackUri(provider);
+        return switch (provider) {
+            case GOOGLE_DRIVE -> "https://accounts.google.com/o/oauth2/v2/auth"
+                    + "?client_id=" + urlEncode(googleClientId)
+                    + "&redirect_uri=" + urlEncode(redirectUri)
+                    + "&response_type=code"
+                    + "&scope=" + urlEncode(DRIVE_FILE_SCOPE + " openid email")
+                    + "&access_type=offline"
+                    + "&prompt=consent"
+                    + "&include_granted_scopes=true"
+                    + "&state=" + urlEncode(state);
+            case ONEDRIVE -> MS_AUTH_URL
+                    + "?client_id=" + urlEncode(microsoftClientId)
+                    + "&redirect_uri=" + urlEncode(redirectUri)
+                    + "&response_type=code"
+                    + "&response_mode=query"
+                    + "&scope=" + urlEncode(MS_SCOPE)
+                    + "&prompt=select_account"
+                    + "&state=" + urlEncode(state);
+        };
+    }
+
+    private String callbackUri(CloudProvider provider) {
+        return baseUrl + "/cloud/v1/" + (provider == CloudProvider.ONEDRIVE ? "onedrive" : "google") + "/callback";
     }
 
     String signState(Map<String, Object> payload) {
@@ -229,19 +277,39 @@ public class CloudConnectionService {
 
     @Transactional
     public void completeGoogleConnection(Users user, String code) {
+        completeConnection(user, CloudProvider.GOOGLE_DRIVE, code);
+    }
+
+    @Transactional
+    public void completeConnection(Users user, CloudProvider provider, String code) {
         MultiValueMap<String, String> body = new LinkedMultiValueMap<>();
-        body.add("client_id", googleClientId);
-        body.add("client_secret", googleClientSecret);
+        body.add("client_id", clientId(provider));
+        body.add("client_secret", clientSecret(provider));
         body.add("code", code);
         body.add("grant_type", "authorization_code");
-        body.add("redirect_uri", baseUrl + "/cloud/v1/google/callback");
+        body.add("redirect_uri", callbackUri(provider));
+        if (provider == CloudProvider.ONEDRIVE) {
+            body.add("scope", MS_SCOPE);
+        }
 
-        ResponseEntity<Map> response = restTemplate.postForEntity(GOOGLE_TOKEN_URL, body, Map.class);
+        ResponseEntity<Map> response = restTemplate.postForEntity(tokenUrl(provider), body, Map.class);
         Map<String, Object> tokens = response.getBody();
         if (tokens == null || tokens.get("access_token") == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Token exchange failed");
         }
-        upsertConnection(user, CloudProvider.GOOGLE_DRIVE, tokens);
+        upsertConnection(user, provider, tokens);
+    }
+
+    private static String tokenUrl(CloudProvider provider) {
+        return provider == CloudProvider.ONEDRIVE ? MS_TOKEN_URL : GOOGLE_TOKEN_URL;
+    }
+
+    private String clientId(CloudProvider provider) {
+        return provider == CloudProvider.ONEDRIVE ? microsoftClientId : googleClientId;
+    }
+
+    private String clientSecret(CloudProvider provider) {
+        return provider == CloudProvider.ONEDRIVE ? microsoftClientSecret : googleClientSecret;
     }
 
     @SuppressWarnings("unchecked")
@@ -285,6 +353,9 @@ public class CloudConnectionService {
             Map<String, Object> claims = MAPPER.readValue(
                     Base64.getUrlDecoder().decode(parts[1]), Map.class);
             Object email = claims.get("email");
+            if (!(email instanceof String)) {
+                email = claims.get("preferred_username");
+            }
             return email instanceof String s ? s : null;
         } catch (IOException | IllegalArgumentException e) {
             return null;
@@ -298,12 +369,14 @@ public class CloudConnectionService {
         connectionRepository.findByUserAndProvider(user, provider).ifPresent(conn -> {
             // Best-effort revoke; the row is removed either way and provider
             // errors must never leak to the client.
-            try {
-                MultiValueMap<String, String> body = new LinkedMultiValueMap<>();
-                body.add("token", tokenCipher.decrypt(conn.getAccessTokenEnc()));
-                restTemplate.postForEntity(GOOGLE_REVOKE_URL, body, String.class);
-            } catch (RuntimeException ignored) {
-                // ignore
+            if (provider == CloudProvider.GOOGLE_DRIVE) {
+                try {
+                    MultiValueMap<String, String> body = new LinkedMultiValueMap<>();
+                    body.add("token", tokenCipher.decrypt(conn.getAccessTokenEnc()));
+                    restTemplate.postForEntity(GOOGLE_REVOKE_URL, body, String.class);
+                } catch (RuntimeException ignored) {
+                    // ignore
+                }
             }
             connectionRepository.delete(conn);
         });
@@ -318,7 +391,9 @@ public class CloudConnectionService {
         return tokenCipher.isConfigured() && !googleClientId.isBlank();
     }
 
-    @Transactional
+    // noRollbackFor: refreshAccessToken deletes a dead connection and then throws; without this
+    // the ResponseStatusException would roll that delete back and the row would linger as "connected".
+    @Transactional(noRollbackFor = ResponseStatusException.class)
     public String getValidAccessToken(Users user, CloudProvider provider) {
         CloudStorageConnection conn = connectionRepository.findByUserAndProvider(user, provider)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "CLOUD_NOT_CONNECTED"));
@@ -333,16 +408,21 @@ public class CloudConnectionService {
         String refreshToken = conn.getRefreshTokenEnc() == null
                 ? null : tokenCipher.decrypt(conn.getRefreshTokenEnc());
         if (refreshToken == null) {
+            connectionRepository.delete(conn);
             throw new ResponseStatusException(HttpStatus.CONFLICT, "CLOUD_AUTH_EXPIRED");
         }
         MultiValueMap<String, String> body = new LinkedMultiValueMap<>();
-        body.add("client_id", googleClientId);
-        body.add("client_secret", googleClientSecret);
+        CloudProvider provider = conn.getProvider();
+        body.add("client_id", clientId(provider));
+        body.add("client_secret", clientSecret(provider));
         body.add("refresh_token", refreshToken);
         body.add("grant_type", "refresh_token");
+        if (provider == CloudProvider.ONEDRIVE) {
+            body.add("scope", MS_SCOPE);
+        }
 
         try {
-            ResponseEntity<Map> response = restTemplate.postForEntity(GOOGLE_TOKEN_URL, body, Map.class);
+            ResponseEntity<Map> response = restTemplate.postForEntity(tokenUrl(provider), body, Map.class);
             Map<String, Object> tokens = response.getBody();
             if (tokens == null || tokens.get("access_token") == null) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "CLOUD_AUTH_EXPIRED");
@@ -355,6 +435,7 @@ public class CloudConnectionService {
             // invalid_grant (revoked/expired offline access) means the user must reconnect.
             String message = String.valueOf(ex.getMessage());
             if (message.contains("invalid_grant")) {
+                connectionRepository.delete(conn);
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "CLOUD_AUTH_EXPIRED");
             }
             throw ex;

@@ -8,6 +8,7 @@ import com.scisketch.render.modal.PublishedSketch;
 import com.scisketch.render.repository.ExportJobRepository;
 import com.scisketch.render.repository.SketchRepository;
 import com.scisketch.render.repository.PublishedSketchRepository;
+import com.scisketch.render.service.CloudDeliveryService;
 import com.scisketch.render.service.FileService;
 import com.scisketch.render.service.JobStatus;
 import com.scisketch.render.service.RemoteFileResult;
@@ -41,6 +42,7 @@ public class InternalCallbackController {
     private final SketchRepository sketchRepository;
     private final PublishedSketchRepository publishedSketchRepository;
     private final FileService fileService;
+    private final CloudDeliveryService cloudDeliveryService;
 
     @Value("${s3.bucket:protein-assets}")
     private String assetsBucket;
@@ -51,11 +53,13 @@ public class InternalCallbackController {
     public InternalCallbackController(ExportJobRepository exportJobRepository,
                                       SketchRepository sketchRepository,
                                       PublishedSketchRepository publishedSketchRepository,
-                                      FileService fileService) {
+                                      FileService fileService,
+                                      CloudDeliveryService cloudDeliveryService) {
         this.exportJobRepository = exportJobRepository;
         this.sketchRepository = sketchRepository;
         this.publishedSketchRepository = publishedSketchRepository;
         this.fileService = fileService;
+        this.cloudDeliveryService = cloudDeliveryService;
     }
 
     /**
@@ -96,6 +100,7 @@ public class InternalCallbackController {
 
         ExportJob job = optionalJob.get();
         JobStatus status = parsedStatus.get();
+        boolean deliverAfterSave = false;
 
         switch (status) {
             case RUNNING -> {
@@ -127,8 +132,15 @@ public class InternalCallbackController {
                     return errorResponse(e);
                 }
 
-                job.setStatus("COMPLETED");
-                job.setCompletedAt(LocalDateTime.now());
+                // A cloud export is only done once it has been delivered: park it in DELIVERING and
+                // let CloudDeliveryService finish it (COMPLETED/FAILED) after this callback returns.
+                if (job.isCloudDestination()) {
+                    job.setStatus(CloudDeliveryService.DELIVERING);
+                    deliverAfterSave = true;
+                } else {
+                    job.setStatus("COMPLETED");
+                    job.setCompletedAt(LocalDateTime.now());
+                }
                 job.setResultFilename(filename);
                 job.setContentType(file.contentType());
                 job.setResultFile(fileService.registerExisting(downloadBucket, file.key(), file.sizeBytes(),
@@ -143,6 +155,9 @@ public class InternalCallbackController {
 
         exportJobRepository.save(job);
         LOGGER.info(String.format("Job %s updated to status %s", jobId, status));
+        if (deliverAfterSave) {
+            cloudDeliveryService.deliverAsync(jobId);
+        }
 
         return ResponseEntity.ok(Map.of("success", true));
     }
