@@ -6,10 +6,32 @@ Spring Boot backend for SciSketch — a scientific illustration and protein visu
 
 ## Database ER Diagram
 
-> **Tables** (37): `users`, `password_credentials`, `user_identities`, `revoked_tokens`, `user_session_state`, `organizations`, `org_memberships`, `org_staff`, `org_invite_codes`, `org_join_requests`, `notifications`, `files`, `folders`, `folder_shares`, `sketch_shares`, `resource_share_links`, `sketches`, `sketch_meta`, `published_sketches`, `published_sketch_meta`, `published_sketch_metrics`, `user_published_sketches_mapping`, `datasets`, `sub_datasets`, `sheet_column_types`, `graphs`, `graph_configs`, `graph_filters`, `graph_style_overrides`, `analyses`, `protein_recent`, `icons`, `icon_categories`, `icon_subcategories`, `icon_tags`, `icon_parts`, `export_jobs`
-> **Enums** (stored as strings via `@Enumerated(EnumType.STRING)`): `AuthProvider`, `ProcessingStatus`, `SourceType`, `SharePermission`, `MembershipRole`, `MembershipStatus`, `JoinRequestStatus`, `NotificationType`, `FileCategory`
+> **Tables** (40): `users`, `password_credentials`, `user_identities`, `revoked_tokens`, `user_session_state`, `user_preferences`, `organizations`, `org_memberships`, `org_staff`, `org_invite_codes`, `org_join_requests`, `notifications`, `files`, `folders`, `folder_shares`, `sketch_shares`, `resource_share_links`, `sketches`, `sketch_meta`, `published_sketches`, `published_sketch_meta`, `published_sketch_metrics`, `user_published_sketches_mapping`, `datasets`, `sub_datasets`, `sheet_column_types`, `graphs`, `graph_configs`, `graph_filters`, `graph_style_overrides`, `analyses`, `protein_recent`, `icons`, `icon_categories`, `icon_subcategories`, `icon_tags`, `icon_parts`, `export_jobs`, `cloud_storage_connections`, `cloud_export_targets`
+> **Enums** (stored as strings via `@Enumerated(EnumType.STRING)`): `AuthProvider`, `ProcessingStatus`, `SourceType`, `SharePermission`, `MembershipRole`, `MembershipStatus`, `JoinRequestStatus`, `NotificationType`, `FileCategory`, `CloudProvider`
 >
-> Only `V1`–`V13` of the schema are Flyway-managed (`src/main/resources/db/migration/`); most tables below were added since via Hibernate `ddl-auto=update` in dev and have no migration file yet — see the root `CLAUDE.md` note on Flyway (prod) vs `ddl-auto=update` (dev). The diagram below reflects the actual current schema, grouped by domain to stay readable; cross-domain relationships are called out under each group and in "Cross-domain relationships" at the end.
+> Flyway owns schema creation/changes in **both** dev and prod (`src/main/resources/db/migration/`, `V1`–`V10`, one file per domain below — no live environment existed yet when this was set up, so the schema was written clean from the start rather than as incremental patches). Hibernate is `ddl-auto=validate`-only everywhere, never `create`/`update`. Dev's `app.db-init-mode` only controls whether/how Flyway runs on a given local startup — `cold` drops the schema and replays every migration from scratch, `warm` (the default) skips Flyway entirely and just boots against whatever schema is already there; see `JpaConfig`. See "Adding a schema change" below for how a new table or column ships incrementally from here on. The diagram below reflects the actual current schema, grouped by domain to stay readable; cross-domain relationships are called out under each group and in "Cross-domain relationships" at the end.
+
+### Adding a schema change
+
+Prod never runs `cold` or `warm` — those are local-dev-only (see above). Prod's `app.db-init-mode` is pinned to `migrate` ([application-prod.properties](src/main/resources/application-prod.properties)), which just calls a plain `flyway.migrate()` on every startup. `migrate()` is inherently incremental: Flyway checks `flyway_schema_history`, skips everything already applied (checksum-validating each one so an already-shipped file can't be silently edited), and runs only the migrations with a version higher than the last one recorded. So a new table or column in prod is never a wipe — it's just the next file in sequence:
+
+1. Add a new file `V11__whatever.sql` (next unused version number) to [src/main/resources/db/migration/](src/main/resources/db/migration/) with the `CREATE TABLE` / `ALTER TABLE` for the change.
+2. Update the corresponding JPA entity in the same commit — prod's `ddl-auto=validate` means the column must exist by the time the app boots with code that maps it, so the migration and the entity change ship together.
+3. Test it locally the same way prod will run it, **without wiping**: `APP_DB_INIT_MODE=migrate docker compose up -d --build` against your existing (already `warm`-built) local DB. This exercises the exact `flyway.migrate()` code path prod uses. (`cold` only proves the migration works when replayed from nothing — `migrate` proves it applies cleanly on top of what's already there, which is what actually happens in prod.)
+4. Deploy normally. On startup, `flyway.migrate()` sees the new version isn't in `flyway_schema_history` yet and applies just that one.
+
+Two rules that matter given how this schema's history started:
+
+- **Never edit a migration file once it might have run anywhere.** Flyway checksums every applied migration and aborts `migrate()` on the next deploy if a shipped file's content changed underneath it. A fix always ships as a new, higher-numbered file — even a one-line fix to something added last week.
+- **For a higher-risk change** (adding `NOT NULL` to a populated table, a long-running backfill), split it into two migrations: add the column nullable + backfill in one, enforce `NOT NULL` in a later one once the backfill is confirmed done — the same pattern `export_jobs.destination` already follows.
+
+### Testing
+
+```bash
+cd scisketch-server && ./mvnw test -Dtest=EntitySchemaValidationTest
+```
+
+[`EntitySchemaValidationTest`](src/test/java/com/scisketch/render/EntitySchemaValidationTest.java) is the automated version of the check above: it spins up a throwaway Postgres via Testcontainers, runs every migration on it from empty (`V1` → `V10`, the same as local `cold` mode), then boots Hibernate with `ddl-auto=validate` against that freshly-built schema. If any `@Entity` in `com.scisketch.render.modal` doesn't match exactly what the migrations produce — a missing column, a missing table, a wrong type — this fails immediately with the exact mismatch (e.g. `Schema-validation: missing column [org_id] in table [files]`), rather than surfacing later as a runtime failure on `ddl-auto=validate` in prod. It needs a local Docker daemon (to run the container) but never touches your real dev/prod database — a fresh container is created and destroyed per run. Runs as part of a plain `mvn test`/`mvn package` too, no extra flags needed once Docker is available.
 
 ### 1. Identity & Auth
 
@@ -19,7 +41,8 @@ erDiagram
         VARCHAR(36)       id                 PK "UUID"
         VARCHAR(320)      email              "UNIQUE, NOT NULL"
         VARCHAR(120)      display_name       "NOT NULL"
-        VARCHAR(255)      profile_image_url
+        VARCHAR(255)      profile_image_url  "OAuth-provided fallback; superseded by avatar_file_id once a custom photo is uploaded"
+        VARCHAR(36)       avatar_file_id     FK "→ files.id, nullable — custom-uploaded avatar, tracked like every other owned file"
         VARCHAR(255)      title
         VARCHAR(255)      institution
         VARCHAR(36)       last_active_org_id FK "→ organizations.id, nullable — UX default only for the workspace picker, never the security source of truth for 'active org'"
@@ -57,12 +80,18 @@ erDiagram
         DATETIME          revoked_at  "NOT NULL"
     }
 
+    user_preferences {
+        VARCHAR(36)       user_id    PK,FK "→ users.id, shared PK (1:1) — row created lazily on first save, not at account creation"
+        INT               language   "NOT NULL — numeric Language code (1=ENGLISH, 2=TAMIL, 3=HINDI), kept in sync with client SUPPORTED_LOCALES ordering, not a BCP-47 string"
+    }
+
     users ||--o| password_credentials  : "has one (optional — MANUAL auth only)"
     users ||--o{ user_identities       : "has many"
     users ||--o| user_session_state    : "has one"
+    users ||--o| user_preferences      : "has one (optional — only once a preference is saved)"
 ```
 
-`session_version` moved out of `users` into its own `user_session_state` table (mirrors `password_credentials`'s shared-PK 1:1 shape) — a coarse, blunt per-user revocation counter checked against the live DB value on every authenticated request (`SecurityFilter`), incremented only by `AuthService.logout`. `revoked_tokens` is a separate, finer-grained mechanism: a pure blocklist (only revoked tokens ever get a row, keyed on the JWT's `jti` claim) used specifically to kill one superseded token (e.g. on workspace switch) without affecting any other session for that user. `RevokedTokenCleanupService` purges expired rows hourly.
+`session_version` moved out of `users` into its own `user_session_state` table (mirrors `password_credentials`'s shared-PK 1:1 shape) — a coarse, blunt per-user revocation counter checked against the live DB value on every authenticated request (`SecurityFilter`), incremented only by `AuthService.logout`. `revoked_tokens` is a separate, finer-grained mechanism: a pure blocklist (only revoked tokens ever get a row, keyed on the JWT's `jti` claim) used specifically to kill one superseded token (e.g. on workspace switch) without affecting any other session for that user. `RevokedTokenCleanupService` purges expired rows hourly. `user_preferences` backs the account-settings language picker (root `CLAUDE.md` convention #7) — no row means "never set a preference," and the client falls back to its own locally-detected default.
 
 ### 2. Organizations & Membership
 
@@ -129,7 +158,7 @@ erDiagram
         VARCHAR(36)       id                    PK "UUID"
         VARCHAR(36)       recipient_user_id     FK "→ users.id, NOT NULL"
         VARCHAR(40)       type                  "ENUM NotificationType, NOT NULL"
-        VARCHAR(500)      message               "NOT NULL"
+        TEXT              params                "NOT NULL — small JSON object of interpolation values, snapshotted at creation; client resolves display text via i18n using type as the key, not a stored message string"
         VARCHAR(36)       related_org_id        FK "→ organizations.id, nullable"
         VARCHAR(30)       related_entity_type   "polymorphic tag, not a DB FK"
         VARCHAR(36)       related_entity_id     "polymorphic pointer, not a DB FK — e.g. an org_join_requests.id when type=ORG_JOIN_REQUEST"
@@ -153,7 +182,7 @@ erDiagram
 
 ### 3. Storage
 
-`files` is the single centralized object-storage ledger (`FileAsset` entity, see root `CLAUDE.md` convention #5) — every other domain below points into it by `fileId` instead of keeping a raw S3 key on its own row. Ownership/read access is `file.user` or `file.is_public`, not key-prefix parsing. `org_id` is stamped once at creation from the caller's active workspace (`CurrentOrgContext`, via `FileService.registerExisting`, the single choke point for all file creation) and is nullable only because of the `ddl-auto=update` limitation on adding a NOT NULL column to an existing table — not by design; storage usage rollups (`/dashboard/storage`) sum by this column.
+`files` is the single centralized object-storage ledger (`FileAsset` entity, see root `CLAUDE.md` convention #5) — every other domain below points into it by `fileId` instead of keeping a raw S3 key on its own row. Ownership/read access is `file.user` or `file.is_public`, not key-prefix parsing. `org_id` is stamped once at creation from the caller's active workspace (`CurrentOrgContext`, via `FileService.registerExisting`, the single choke point for all file creation) and is nullable since not every file is necessarily created with a resolvable active-org context; storage usage rollups (`/dashboard/storage`) sum by this column.
 
 ```mermaid
 erDiagram
@@ -175,11 +204,11 @@ erDiagram
     organizations ||--o{ files : "workspace of (optional)"
 ```
 
-Referenced (by `fileId`) from: `sketches`, `datasets`, `sub_datasets`, `graphs`, `protein_recent`, `published_sketches`, `export_jobs`, `icons` — see each domain's diagram below for the exact columns.
+Referenced (by `fileId`) from: `users` (avatar), `sketches`, `datasets`, `sub_datasets`, `graphs`, `protein_recent`, `published_sketches`, `export_jobs`, `icons` — see each domain's diagram below for the exact columns.
 
 ### 4. Folders & Sharing
 
-`folder_shares`/`sketch_shares`/`resource_share_links` all funnel through one `AccessControlService` (permission ceiling, "highest grant wins" folder inheritance, `assertSharingAllowed` external-org enforcement). Every grant now revokes any existing active share for the same target first, so raising/lowering someone's permission never leaves a duplicate active row. `derived_from_share_id` is a self-referencing lineage pointer used to cascade-revoke shares that were inherited from a parent folder share; `resource_share_links` (public/org share links) deliberately does **not** cascade-revoke on link-off. `folders.org_id` is stamped once at creation from the active workspace, nullable only for the same `ddl-auto=update` reason as `files.org_id` above — org-wide shares (`shared_with_org_id`) are resolved against the *sharer's* single active org (`CurrentOrgResolver`), not every org the owning folder happens to be scoped to.
+`folder_shares`/`sketch_shares`/`resource_share_links` all funnel through one `AccessControlService` (permission ceiling, "highest grant wins" folder inheritance, `assertSharingAllowed` external-org enforcement). Every grant now revokes any existing active share for the same target first, so raising/lowering someone's permission never leaves a duplicate active row. `derived_from_share_id` is a self-referencing lineage pointer used to cascade-revoke shares that were inherited from a parent folder share; `resource_share_links` (public/org share links) deliberately does **not** cascade-revoke on link-off. `folders.org_id` is stamped once at creation from the active workspace, nullable for the same reason as `files.org_id` above — org-wide shares (`shared_with_org_id`) are resolved against the *sharer's* single active org (`CurrentOrgResolver`), not every org the owning folder happens to be scoped to.
 
 ```mermaid
 erDiagram
@@ -244,7 +273,7 @@ erDiagram
 
 ### 5. Sketches & Publishing
 
-`sketches.org_id` is stamped once at creation from the active workspace (nullable only for the `ddl-auto=update` reason noted in §3); paginated listing (`SketchRepository.findSketchesPaged`) filters by it. `published_sketches` (the public template gallery) is deliberately NOT org-scoped.
+`sketches.org_id` is stamped once at creation from the active workspace (nullable for the same reason noted in §3); paginated listing (`SketchRepository.findSketchesPaged`) filters by it. `published_sketches` (the public template gallery) is deliberately NOT org-scoped.
 
 ```mermaid
 erDiagram
@@ -319,7 +348,7 @@ erDiagram
 
 ### 6. Datasets, Graphs & Analyses
 
-Filtering is client-side before rows go to `scisketch-utils` for plotting (root `CLAUDE.md` convention #2). Filtered graph configs create `SubData X` children under a dataset (convention #3) — `graphs.sub_dataset_id` records which sub-dataset (if any) a chart was built from. `graphs` → `graph_configs` → `graph_style_overrides` is a chain of three tables sharing one primary key (`graph_id`), each a strict 1:1 extension of the previous. `org_id` on `datasets`/`graphs`/`sub_datasets` is stamped once at creation from the active workspace for top-level `datasets`, and copied from the parent (`graph.setOrg(dataset.getOrg())`, etc.) for `graphs`/`sub_datasets` — nullable only for the `ddl-auto=update` reason noted in §3.
+Filtering is client-side before rows go to `scisketch-utils` for plotting (root `CLAUDE.md` convention #2). Filtered graph configs create `SubData X` children under a dataset (convention #3) — `graphs.sub_dataset_id` records which sub-dataset (if any) a chart was built from. `graphs` → `graph_configs` → `graph_style_overrides` is a chain of three tables sharing one primary key (`graph_id`), each a strict 1:1 extension of the previous. `org_id` on `datasets`/`graphs`/`sub_datasets` is stamped once at creation from the active workspace for top-level `datasets`, and copied from the parent (`graph.setOrg(dataset.getOrg())`, etc.) for `graphs`/`sub_datasets` — nullable for the same reason noted in §3.
 
 ```mermaid
 erDiagram
@@ -432,7 +461,7 @@ erDiagram
 
 ### 7. Protein Visualization
 
-`org_id` is stamped once at creation from the active workspace, nullable only for the `ddl-auto=update` reason noted in §3; the org-scoped recent-list finder (`ProteinRecentRepository.findByUserAndOrg_Id...`) filters by it.
+`org_id` is stamped once at creation from the active workspace, nullable for the same reason noted in §3; the org-scoped recent-list finder (`ProteinRecentRepository.findByUserAndOrg_Id...`) filters by it.
 
 ```mermaid
 erDiagram
@@ -531,6 +560,11 @@ erDiagram
         VARCHAR(255)      result_filename
         VARCHAR(100)      content_type
         VARCHAR(2000)     error_message
+        VARCHAR(20)       destination       "NOT NULL, default 'DOWNLOAD' — 'DOWNLOAD' or a CloudProvider name (e.g. 'GOOGLE_DRIVE'); plain string, not @Enumerated"
+        VARCHAR(255)      cloud_folder_id   "the destination folder at time of delivery — not a DB FK to cloud_export_targets"
+        VARCHAR(255)      cloud_folder_name
+        VARCHAR(1000)     external_file_url "the delivered file's URL at the cloud provider, when destination is not DOWNLOAD"
+        VARCHAR(50)       cloud_error_code
         DATETIME          created_at        "NOT NULL"
         DATETIME          started_at
         DATETIME          completed_at
@@ -541,7 +575,48 @@ erDiagram
     users    ||--o{ export_jobs : "requested many"
 ```
 
-`files ||--o| export_jobs` (one export job produces at most one result file — see the Storage diagram).
+`files ||--o| export_jobs` (one export job produces at most one result file — see the Storage diagram). `destination`/`cloud_folder_id`/`cloud_folder_name`/`external_file_url`/`cloud_error_code` record where a *cloud* delivery went at the time it happened — they are a point-in-time snapshot, not a DB FK to `cloud_export_targets` below, so they stay correct even if the remembered target is later repointed.
+
+### 10. Cloud Export Destinations
+
+Google Drive / OneDrive export delivery is Spring-mediated end-to-end (root `CLAUDE.md` convention #8) — connections, encrypted tokens, and the remembered per-format delivery target all live here; the client only picks a folder and polls. Provider tokens are stored AES-256-GCM encrypted at rest and never returned by any API. Both tables cascade-delete with their owning `users`/`sketches` row so neither can be orphaned.
+
+```mermaid
+erDiagram
+    cloud_storage_connections {
+        VARCHAR(36)       id                   PK "UUID"
+        VARCHAR(36)       user_id              FK "→ users.id, NOT NULL, ON DELETE CASCADE — UNIQUE with provider (one connection per user+provider)"
+        VARCHAR(20)       provider             "ENUM CloudProvider, NOT NULL"
+        VARCHAR(255)      account_email        "display-only — never assume it's the login identity"
+        TEXT              access_token_enc     "AES-256-GCM encrypted, never returned by any API"
+        TEXT              refresh_token_enc    "AES-256-GCM encrypted, never returned by any API"
+        VARCHAR(1000)     scope
+        DATETIME          expires_at
+        BOOLEAN           preferred_for_slides "NOT NULL, default false — at most one true per user, enforced in service, not DB"
+        DATETIME          created_at           "NOT NULL"
+        DATETIME          updated_at           "NOT NULL"
+    }
+
+    cloud_export_targets {
+        VARCHAR(36)       id                 PK "UUID"
+        VARCHAR(36)       sketch_id          FK "→ sketches.id, NOT NULL, ON DELETE CASCADE — UNIQUE with user_id+provider+format"
+        VARCHAR(36)       user_id            FK "→ users.id, NOT NULL, ON DELETE CASCADE"
+        VARCHAR(20)       provider           "ENUM CloudProvider, NOT NULL"
+        VARCHAR(10)       format             "NOT NULL — pdf | pptx"
+        VARCHAR(255)      cloud_folder_id    "NOT NULL"
+        VARCHAR(255)      cloud_folder_name
+        VARCHAR(255)      cloud_file_id      "the delivered file, once one exists — lets a repeat export overwrite instead of duplicating"
+        VARCHAR(255)      cloud_file_name
+        DATETIME          created_at         "NOT NULL"
+        DATETIME          updated_at         "NOT NULL"
+    }
+
+    users    ||--o{ cloud_storage_connections : "connects many providers"
+    users    ||--o{ cloud_export_targets      : "has many remembered targets"
+    sketches ||--o{ cloud_export_targets      : "has many remembered targets (per user, provider, format)"
+```
+
+`cloud_storage_connections` and `cloud_export_targets` are not DB-linked to each other or to `export_jobs` — the connection is looked up by `(user_id, provider)` and the target by `(sketch_id, user_id, provider, format)` at delivery time, so each stays valid independently of any particular export run.
 
 ---
 
@@ -554,11 +629,13 @@ Relationships that span two of the diagrams above (both endpoints already shown 
 | `users` | `files` | Owns many (Storage §3) |
 | `users` | `folders`, `sketches`, `datasets`, `protein_recent`, `export_jobs`, `resource_share_links` | Owns/created many |
 | `users` | `user_session_state` | Has one — global sessionVersion revocation counter (Identity & Auth §1) |
+| `users` | `user_preferences` | Has one (optional — created lazily on first save) (Identity & Auth §1) |
 | `organizations` | `folder_shares`, `sketch_shares`, `resource_share_links` | Org-wide share target / link restriction |
-| `organizations` | `files`, `folders`, `sketches`, `datasets`, `graphs`, `sub_datasets`, `protein_recent` | Workspace of (optional — `org_id` stamped from the active workspace at creation, nullable only due to `ddl-auto=update`) |
+| `organizations` | `files`, `folders`, `sketches`, `datasets`, `graphs`, `sub_datasets`, `protein_recent` | Workspace of (optional — `org_id` stamped from the active workspace at creation, nullable since not every row is created with a resolvable active-org context) |
 | `folders` | `sketches` | Contains many (optional — a sketch may live outside any folder) |
-| `sketches` | `sketch_shares`, `export_jobs`, `published_sketches` | Has many |
-| `files` | `sketches`, `datasets`, `sub_datasets`, `graphs`, `protein_recent`, `published_sketches`, `export_jobs`, `icons` | Backing object storage, via `fileId` |
+| `sketches` | `sketch_shares`, `export_jobs`, `published_sketches`, `cloud_export_targets` | Has many |
+| `users` | `cloud_storage_connections`, `cloud_export_targets` | Connects/has many (Cloud Export Destinations §10) |
+| `files` | `users` (avatar), `sketches`, `datasets`, `sub_datasets`, `graphs`, `protein_recent`, `published_sketches`, `export_jobs`, `icons` | Backing object storage, via `fileId` |
 
 ### Enums
 
@@ -571,7 +648,8 @@ Relationships that span two of the diagrams above (both endpoints already shown 
 | `MembershipRole` | `org_memberships.role` | `OWNER`, `ADMIN`, `MEMBER` |
 | `MembershipStatus` | `org_memberships.status` | `REQUESTED`, `INVITED`, `ACTIVE`, `SUSPENDED`, `REMOVED` |
 | `JoinRequestStatus` | `org_join_requests.status` | `PENDING`, `APPROVED`, `REJECTED` |
-| `NotificationType` | `notifications.type` | `ORG_JOIN_REQUEST`, `ORG_JOIN_APPROVED`, `ORG_JOIN_REJECTED` |
-| `FileCategory` | `files.category` | `SKETCH`, `DATASET`, `GRAPH`, `PROTEIN`, `PUBLISHED_TEMPLATE`, `UPLOAD`, `EXPORT`, `ICON` |
+| `NotificationType` | `notifications.type` | `ORG_JOIN_REQUEST`, `ORG_JOIN_APPROVED`, `ORG_JOIN_REJECTED`, `ORG_MEMBER_REMOVED`, `ORG_MEMBER_LEFT` |
+| `FileCategory` | `files.category` | `SKETCH`, `DATASET`, `GRAPH`, `PROTEIN`, `PUBLISHED_TEMPLATE`, `UPLOAD`, `EXPORT`, `ICON`, `SYSTEM_USAGE` |
+| `CloudProvider` | `cloud_storage_connections.provider`, `cloud_export_targets.provider` | `GOOGLE_DRIVE`, `ONEDRIVE` |
 
-Two plain (non-`@Enumerated`) string columns also carry a fixed vocabulary, set by application code rather than JPA: `export_jobs.status` (`PENDING`/`RUNNING`/`COMPLETED`/`FAILED`) and `export_jobs.format` (`pdf`/`pptx`). `sketches.type`/`published_sketches.type` are plain integers (`1`=Illustration, `3`=Poster, `4`=Graph), not a mapped enum.
+Three plain (non-`@Enumerated`) string columns also carry a fixed vocabulary, set by application code rather than JPA: `export_jobs.status` (`PENDING`/`RUNNING`/`COMPLETED`/`FAILED`), `export_jobs.format` (`pdf`/`pptx`), and `export_jobs.destination` (`DOWNLOAD` or a `CloudProvider` name, e.g. `GOOGLE_DRIVE`). `sketches.type`/`published_sketches.type` are plain integers (`1`=Illustration, `3`=Poster, `4`=Graph), not a mapped enum. `user_preferences.language` is likewise a plain integer, matching `Language`'s numeric codes rather than a mapped enum.

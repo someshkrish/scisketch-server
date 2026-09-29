@@ -1,0 +1,11 @@
+-- V17 created user_preferences.language as smallint, but UserPreference.java maps it as
+-- a plain Integer with no column-type override, which Hibernate's schema-validate expects
+-- to be a 4-byte integer column, not smallint -- causes "wrong column type encountered"
+-- on startup. Production's actual schema is already integer (built via dev's
+-- ddl-auto=update matching the entity, same root cause as V22/V23's gaps), so this is a
+-- safe no-op there (ALTER ... TYPE to a column's current type is a harmless no-op in
+-- Postgres) and a real fix on a fresh Flyway-only rebuild (local cold mode). smallint
+-- would have been the tighter, more correct type for Language's 1-3 range, but changing
+-- the entity instead would be the larger change -- this migration matches what's already
+-- deployed.
+ALTER TABLE public.user_preferences ALTER COLUMN language TYPE integer;
