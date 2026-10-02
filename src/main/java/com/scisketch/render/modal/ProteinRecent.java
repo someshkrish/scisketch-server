@@ -26,14 +26,17 @@ public class ProteinRecent {
     @Column(name = "pdb_id", nullable = false)
     private String pdbId;
 
+    @JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "original_image_file_id", nullable = false)
     private FileAsset originalImageFile;
 
+    @JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "thumbnail_file_id")
     private FileAsset thumbnailFile;
 
+    @JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "icon_file_id")
     private FileAsset iconFile;
@@ -48,6 +51,7 @@ public class ProteinRecent {
     @Column(name = "source_type", nullable = false)
     private SourceType sourceType;
 
+    @JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "pdb_file_file_id")
     private FileAsset pdbFile;
@@ -62,6 +66,7 @@ public class ProteinRecent {
     private Users user;
 
     /** Which workspace this render was created in -- see Sketch.org's doc. */
+    @JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "org_id")
     private Organization org;

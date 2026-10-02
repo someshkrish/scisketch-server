@@ -1,5 +1,6 @@
 package com.scisketch.render.modal;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import java.time.LocalDateTime;
 import java.util.UUID;
@@ -38,6 +39,9 @@ public class FileAsset {
     @Column(name = "is_public", nullable = false)
     private boolean isPublic = false;
 
+    // Ownership is server-side only. Serializing it recurses (FileAsset -> Users.avatarFile -> FileAsset ...)
+    // and leaks the owner record into any entity response that embeds a FileAsset.
+    @JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id", nullable = false)
     private Users user;
@@ -46,6 +50,7 @@ public class FileAsset {
      * at creation by FileService from the caller's active org, the same as
      * every other resource's `org` field (see Sketch.org's doc). This is what
      * StorageController's per-workspace usage rollup actually sums over. */
+    @JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "org_id")
     private Organization org;
