@@ -98,7 +98,7 @@ public class DatasetController {
             return ResponseEntity.ok(response);
         } catch (Exception e) {
             LOGGER.severe("Failed to list datasets: " + e.getMessage());
-            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+            return ResponseEntity.internalServerError().body(Map.of("error", "Something went wrong on our side. Please try again."));
         }
     }
 
@@ -190,7 +190,7 @@ public class DatasetController {
             throw e;
         } catch (Exception e) {
             LOGGER.severe("Failed to create dataset: " + e.getMessage());
-            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+            return ResponseEntity.internalServerError().body(Map.of("error", "Something went wrong on our side. Please try again."));
         }
     }
 
@@ -206,7 +206,7 @@ public class DatasetController {
             throw e;
         } catch (Exception e) {
             LOGGER.severe("Failed to get dataset " + id + ": " + e.getMessage());
-            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+            return ResponseEntity.internalServerError().body(Map.of("error", "Something went wrong on our side. Please try again."));
         }
     }
 
@@ -276,7 +276,7 @@ public class DatasetController {
             throw e;
         } catch (Exception e) {
             LOGGER.severe("Failed to get columns-metadata for " + id + ": " + e.getMessage());
-            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+            return ResponseEntity.internalServerError().body(Map.of("error", "Something went wrong on our side. Please try again."));
         }
     }
 
@@ -387,7 +387,7 @@ public class DatasetController {
             throw e;
         } catch (Exception e) {
             LOGGER.severe("Failed to update dataset " + id + ": " + e.getMessage());
-            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+            return ResponseEntity.internalServerError().body(Map.of("error", "Something went wrong on our side. Please try again."));
         }
     }
 
@@ -404,7 +404,7 @@ public class DatasetController {
             throw e;
         } catch (Exception e) {
             LOGGER.severe("Failed to delete dataset " + id + ": " + e.getMessage());
-            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+            return ResponseEntity.internalServerError().body(Map.of("error", "Something went wrong on our side. Please try again."));
         }
     }
 
@@ -472,7 +472,7 @@ public class DatasetController {
             throw e;
         } catch (Exception e) {
             LOGGER.severe("Failed to get project datasets: " + e.getMessage());
-            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+            return ResponseEntity.internalServerError().body(Map.of("error", "Something went wrong on our side. Please try again."));
         }
     }
 
@@ -519,7 +519,7 @@ public class DatasetController {
             throw e;
         } catch (Exception e) {
             LOGGER.severe("Failed to save analysis for dataset " + id + ": " + e.getMessage());
-            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+            return ResponseEntity.internalServerError().body(Map.of("error", "Something went wrong on our side. Please try again."));
         }
     }
 
@@ -541,7 +541,7 @@ public class DatasetController {
             throw e;
         } catch (Exception e) {
             LOGGER.severe("Failed to list analyses for dataset " + id + ": " + e.getMessage());
-            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+            return ResponseEntity.internalServerError().body(Map.of("error", "Something went wrong on our side. Please try again."));
         }
     }
 
@@ -564,7 +564,7 @@ public class DatasetController {
             throw e;
         } catch (Exception e) {
             LOGGER.severe("Failed to delete analysis " + analysisId + ": " + e.getMessage());
-            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+            return ResponseEntity.internalServerError().body(Map.of("error", "Something went wrong on our side. Please try again."));
         }
     }
 
@@ -615,7 +615,7 @@ public class DatasetController {
             throw e;
         } catch (Exception e) {
             LOGGER.severe("Failed to upload dataset file: " + e.getMessage());
-            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+            return ResponseEntity.internalServerError().body(Map.of("error", "Something went wrong on our side. Please try again."));
         }
     }
 
@@ -804,7 +804,7 @@ public class DatasetController {
             throw e;
         } catch (Exception e) {
             LOGGER.severe("Failed to download image " + fileId + ": " + e.getMessage());
-            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+            return ResponseEntity.internalServerError().body(Map.of("error", "Something went wrong on our side. Please try again."));
         }
     }
 
@@ -814,13 +814,22 @@ public class DatasetController {
         List<String> activeSubdatasetNames = new ArrayList<>();
 
         for (Map<String, Object> item : items) {
-            String subdatasetName = (String) item.get("subdatasetname");
+            // An item that carries "subdatasetId" addresses that exact sub-sheet; the name is
+            // then just its current label and is never used to find (or re-create) it.
+            SubDataset byId = null;
+            String requestedSubId = (String) item.get("subdatasetId");
+            if (requestedSubId != null && !requestedSubId.isBlank()) {
+                byId = subDatasetRepository.findById(requestedSubId)
+                        .filter(sd -> sd.getDataset() != null && sd.getDataset().getId().equals(dataset.getId()))
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Sub-sheet not found"));
+            }
+            String subdatasetName = byId != null ? byId.getName() : (String) item.get("subdatasetname");
             if (subdatasetName == null) {
                 subdatasetName = (String) item.get("name");
             }
             if (subdatasetName == null) continue;
 
-            Boolean isInternal = (Boolean) item.get("isInternal");
+            Boolean isInternal = byId != null ? Boolean.TRUE : (Boolean) item.get("isInternal");
             if (isInternal == null) {
                 String nameLower = subdatasetName.toLowerCase();
                 isInternal = nameLower.contains("subdata");
@@ -829,8 +838,8 @@ public class DatasetController {
             if (isInternal) {
                 activeSubdatasetNames.add(subdatasetName);
 
-                SubDataset subDataset = subDatasetRepository.findByDatasetIdAndName(dataset.getId(), subdatasetName)
-                        .orElse(null);
+                SubDataset subDataset = byId != null ? byId
+                        : subDatasetRepository.findByDatasetIdAndName(dataset.getId(), subdatasetName).orElse(null);
                 if (subDataset == null) {
                     subDataset = new SubDataset();
                     subDataset.setDataset(dataset);
@@ -889,6 +898,15 @@ public class DatasetController {
 
                         Graph graph = graphRepository.findById(graphId).orElse(null);
                         if (graph == null) {
+                            // One sub-sheet per graph: a new graph must never attach to a sub-sheet
+                            // another graph already owns (the two would silently share/overwrite it).
+                            final String subId = subDataset.getId();
+                            boolean owned = graphRepository.findByDatasetId(dataset.getId()).stream()
+                                    .anyMatch(g -> g.getSubDataset() != null && g.getSubDataset().getId().equals(subId));
+                            if (owned) {
+                                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                                        "Sub-sheet '" + subdatasetName + "' already belongs to another graph");
+                            }
                             graph = new Graph();
                             graph.setId(graphId);
                             graph.setDataset(dataset);
@@ -967,18 +985,21 @@ public class DatasetController {
             }
         }
 
-        // Delete orphaned graphs for this dataset
+        // Graphs are deleted only through DELETE /graphs/{id}. This payload is whatever the
+        // client currently has in memory (stale after a reload), so treating "absent from the
+        // payload" as "deleted" silently destroyed sibling graphs.
         List<Graph> dbGraphs = graphRepository.findByDatasetId(dataset.getId());
+        Set<String> subDatasetIdsInUse = new HashSet<>();
         for (Graph dg : dbGraphs) {
-            if (!activeGraphIds.contains(dg.getId())) {
-                graphRepository.delete(dg);
+            if (dg.getSubDataset() != null) {
+                subDatasetIdsInUse.add(dg.getSubDataset().getId());
             }
         }
 
-        // Delete orphaned subdatasets for this dataset
+        // Delete orphaned subdatasets, but never one a persisted graph still depends on
         List<SubDataset> dbSubs = subDatasetRepository.findByDatasetId(dataset.getId());
         for (SubDataset ds : dbSubs) {
-            if (!activeSubdatasetNames.contains(ds.getName())) {
+            if (!activeSubdatasetNames.contains(ds.getName()) && !subDatasetIdsInUse.contains(ds.getId())) {
                 subDatasetRepository.delete(ds);
             }
         }
@@ -1337,24 +1358,24 @@ public class DatasetController {
             config.setStyleOverride(style);
         }
 
-        style.setTitle(getStringValue(styleMap, "title", "title"));
-        style.setxLabel(getStringValue(styleMap, "xLabel", "x_label"));
-        style.setyLabel(getStringValue(styleMap, "yLabel", "y_label"));
-        style.setCategoryLabel(getStringValue(styleMap, "categoryLabel", "category_label"));
-        style.setValueLabel(getStringValue(styleMap, "valueLabel", "value_label"));
+        style.setTitle(clamp(getStringValue(styleMap, "title", "title"), 255));
+        style.setxLabel(clamp(getStringValue(styleMap, "xLabel", "x_label"), 255));
+        style.setyLabel(clamp(getStringValue(styleMap, "yLabel", "y_label"), 255));
+        style.setCategoryLabel(clamp(getStringValue(styleMap, "categoryLabel", "category_label"), 255));
+        style.setValueLabel(clamp(getStringValue(styleMap, "valueLabel", "value_label"), 255));
         style.setTitleFontSize(getIntegerValue(styleMap, "titleFontSize", "title_fontsize"));
-        style.setTitleFontWeight(getStringValue(styleMap, "titleFontWeight", "title_fontweight"));
+        style.setTitleFontWeight(clamp(getStringValue(styleMap, "titleFontWeight", "title_fontweight"), 50));
         style.setAxisFontSize(getIntegerValue(styleMap, "axisFontSize", "axis_fontsize"));
-        style.setAxisFontWeight(getStringValue(styleMap, "axisFontWeight", "axis_fontweight"));
+        style.setAxisFontWeight(clamp(getStringValue(styleMap, "axisFontWeight", "axis_fontweight"), 50));
         style.setTickFontSize(getIntegerValue(styleMap, "tickFontSize", "tick_fontsize"));
-        style.setSelectedPalette(getStringValue(styleMap, "selectedPalette", "selected_palette"));
-        style.setBgColor(getStringValue(styleMap, "bgColor", "bg_color"));
-        style.setGridColor(getStringValue(styleMap, "gridColor", "grid_color"));
+        style.setSelectedPalette(clamp(getStringValue(styleMap, "selectedPalette", "selected_palette"), 100));
+        style.setBgColor(clamp(getStringValue(styleMap, "bgColor", "bg_color"), 50));
+        style.setGridColor(clamp(getStringValue(styleMap, "gridColor", "grid_color"), 50));
         style.setShowGrid(getBooleanValue(styleMap, "showGrid", "show_grid"));
-        style.setLegendPosition(getStringValue(styleMap, "legendPosition", "legend_position"));
-        style.setTextColor(getStringValue(styleMap, "textColor", "text_color"));
-        style.setFontFamily(getStringValue(styleMap, "fontFamily", "font_family"));
-        style.setFontStyle(getStringValue(styleMap, "fontStyle", "font_style"));
+        style.setLegendPosition(clamp(getStringValue(styleMap, "legendPosition", "legend_position"), 50));
+        style.setTextColor(clamp(getStringValue(styleMap, "textColor", "text_color"), 50));
+        style.setFontFamily(clamp(getStringValue(styleMap, "fontFamily", "font_family"), 100));
+        style.setFontStyle(clamp(getStringValue(styleMap, "fontStyle", "font_style"), 50));
 
         Object colorsObj = styleMap.get("colors");
         if (colorsObj != null) {
@@ -1368,6 +1389,11 @@ public class DatasetController {
         }
 
         graphStyleOverrideRepository.save(style);
+    }
+
+    /** Truncates to the backing varchar width so an oversized value can never fail the whole save. */
+    private String clamp(String val, int max) {
+        return val != null && val.length() > max ? val.substring(0, max) : val;
     }
 
     private String getStringValue(Map<?, ?> map, String camelKey, String snakeKey) {

@@ -219,6 +219,20 @@ public class FileService {
         if (rawValue == null || rawValue.isBlank()) {
             return null;
         }
+        // The chart/graph APIs hand the client "/api/s3/download/{fileId}" -- accept that (and
+        // "?fileId=") back so a client round-trip doesn't null out the stored image.
+        String refId = null;
+        int dl = rawValue.indexOf("/s3/download/");
+        if (dl != -1) {
+            refId = rawValue.substring(dl + "/s3/download/".length());
+        } else if (rawValue.contains("fileId=")) {
+            refId = rawValue.substring(rawValue.indexOf("fileId=") + "fileId=".length());
+        }
+        if (refId != null) {
+            int end = refId.indexOf('&');
+            if (end != -1) refId = refId.substring(0, end);
+            return fileAssetRepository.findById(refId).orElse(null);
+        }
         int keyIndex = rawValue.indexOf("key=");
         if (keyIndex != -1) {
             String key;

@@ -3,6 +3,7 @@ package com.scisketch.render.controller.v1;
 import com.scisketch.render.access.AccessControlService;
 import com.scisketch.render.access.AccessLevel;
 import com.scisketch.render.access.ResourceType;
+import com.scisketch.render.modal.FileAsset;
 import com.scisketch.render.modal.FileCategory;
 import com.scisketch.render.modal.Sketch;
 import com.scisketch.render.modal.Users;
@@ -14,6 +15,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -75,6 +77,7 @@ public class ChartController {
 
             HttpEntity<Map<String, Object>> requestEntity = new HttpEntity<>(body, headers);
 
+            FileAsset registeredImage = null;
             ResponseEntity<Map> response = restTemplate.postForEntity(targetUrl, requestEntity, Map.class);
 
             if (response.getStatusCode() == HttpStatus.OK && response.getBody() != null) {
@@ -89,7 +92,7 @@ public class ChartController {
                     // load and re-export it regardless of who actually generated it -- a
                     // confirmed IDOR closed by this registration + ExportService.createExportJob's
                     // FileService.requireOwnedByKey check on the way out.
-                    fileService.resolveGraphImageReference(imageUrl, bucket, user);
+                    registeredImage = fileService.resolveGraphImageReference(imageUrl, bucket, user);
 
                     if (projectId != null && !projectId.isBlank()) {
                         String s3Key = null;
@@ -107,13 +110,28 @@ public class ChartController {
                 }
             }
 
-            return ResponseEntity.status(response.getStatusCode()).body(response.getBody());
+            Map<String, Object> out = new java.util.LinkedHashMap<>();
+            if (response.getBody() != null) {
+                out.putAll((Map<String, Object>) response.getBody());
+            }
+            // utils returns a legacy "?key=" URL that /datasets/image no longer serves (it is
+            // fileId-only); hand the client the tracked file's real download URL instead.
+            if (registeredImage != null) {
+                out.put("image", "/api/s3/download/" + registeredImage.getId());
+            }
+            return ResponseEntity.status(response.getStatusCode()).body(out);
+        } catch (HttpStatusCodeException e) {
+            // Upstream rejected the data (bad column mapping, empty data...) -- don't relay its
+            // body, which carries internal hostnames; this is the caller's input problem.
+            LOGGER.warning("Chart proxy upstream " + e.getStatusCode() + " for " + type);
+            return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY)
+                    .body(Map.of("error", "This chart can't be generated from the selected data."));
         } catch (ResponseStatusException e) {
             LOGGER.severe("Access denied or not found in chart proxy for " + type + ": " + e.getMessage());
             return ResponseEntity.status(e.getStatusCode()).body(Map.of("error", e.getReason() != null ? e.getReason() : e.getMessage()));
         } catch (Exception e) {
             LOGGER.severe("Chart proxy failed for " + type + ": " + e.getMessage());
-            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+            return ResponseEntity.internalServerError().body(Map.of("error", "Something went wrong on our side. Please try again."));
         }
     }
 

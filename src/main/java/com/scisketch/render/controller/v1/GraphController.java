@@ -110,7 +110,7 @@ public class GraphController {
             throw e;
         } catch (Exception e) {
             LOGGER.severe("Failed to list graphs: " + e.getMessage());
-            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+            return ResponseEntity.internalServerError().body(Map.of("error", "Something went wrong on our side. Please try again."));
         }
     }
 
@@ -206,7 +206,7 @@ public class GraphController {
             throw e;
         } catch (Exception e) {
             LOGGER.severe("Failed to retrieve graph edit context: " + e.getMessage());
-            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+            return ResponseEntity.internalServerError().body(Map.of("error", "Something went wrong on our side. Please try again."));
         }
     }
 
@@ -394,7 +394,7 @@ public class GraphController {
             throw e;
         } catch (Exception e) {
             LOGGER.severe("Failed to update graph " + id + ": " + e.getMessage());
-            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+            return ResponseEntity.internalServerError().body(Map.of("error", "Something went wrong on our side. Please try again."));
         }
     }
 
@@ -413,7 +413,7 @@ public class GraphController {
             throw e;
         } catch (Exception e) {
             LOGGER.severe("Failed to delete graph " + id + ": " + e.getMessage());
-            return ResponseEntity.internalServerError().body(Map.of("error", e.getMessage()));
+            return ResponseEntity.internalServerError().body(Map.of("error", "Something went wrong on our side. Please try again."));
         }
     }
 
@@ -473,24 +473,24 @@ public class GraphController {
             config.setStyleOverride(style);
         }
 
-        style.setTitle(getStringValue(styleMap, "title", "title"));
-        style.setxLabel(getStringValue(styleMap, "xLabel", "x_label"));
-        style.setyLabel(getStringValue(styleMap, "yLabel", "y_label"));
-        style.setCategoryLabel(getStringValue(styleMap, "categoryLabel", "category_label"));
-        style.setValueLabel(getStringValue(styleMap, "valueLabel", "value_label"));
+        style.setTitle(clamp(getStringValue(styleMap, "title", "title"), 255));
+        style.setxLabel(clamp(getStringValue(styleMap, "xLabel", "x_label"), 255));
+        style.setyLabel(clamp(getStringValue(styleMap, "yLabel", "y_label"), 255));
+        style.setCategoryLabel(clamp(getStringValue(styleMap, "categoryLabel", "category_label"), 255));
+        style.setValueLabel(clamp(getStringValue(styleMap, "valueLabel", "value_label"), 255));
         style.setTitleFontSize(getIntegerValue(styleMap, "titleFontSize", "title_fontsize"));
-        style.setTitleFontWeight(getStringValue(styleMap, "titleFontWeight", "title_fontweight"));
+        style.setTitleFontWeight(clamp(getStringValue(styleMap, "titleFontWeight", "title_fontweight"), 50));
         style.setAxisFontSize(getIntegerValue(styleMap, "axisFontSize", "axis_fontsize"));
-        style.setAxisFontWeight(getStringValue(styleMap, "axisFontWeight", "axis_fontweight"));
+        style.setAxisFontWeight(clamp(getStringValue(styleMap, "axisFontWeight", "axis_fontweight"), 50));
         style.setTickFontSize(getIntegerValue(styleMap, "tickFontSize", "tick_fontsize"));
-        style.setSelectedPalette(getStringValue(styleMap, "selectedPalette", "selected_palette"));
-        style.setBgColor(getStringValue(styleMap, "bgColor", "bg_color"));
-        style.setGridColor(getStringValue(styleMap, "gridColor", "grid_color"));
+        style.setSelectedPalette(clamp(getStringValue(styleMap, "selectedPalette", "selected_palette"), 100));
+        style.setBgColor(clamp(getStringValue(styleMap, "bgColor", "bg_color"), 50));
+        style.setGridColor(clamp(getStringValue(styleMap, "gridColor", "grid_color"), 50));
         style.setShowGrid(getBooleanValue(styleMap, "showGrid", "show_grid"));
-        style.setLegendPosition(getStringValue(styleMap, "legendPosition", "legend_position"));
-        style.setTextColor(getStringValue(styleMap, "textColor", "text_color"));
-        style.setFontFamily(getStringValue(styleMap, "fontFamily", "font_family"));
-        style.setFontStyle(getStringValue(styleMap, "fontStyle", "font_style"));
+        style.setLegendPosition(clamp(getStringValue(styleMap, "legendPosition", "legend_position"), 50));
+        style.setTextColor(clamp(getStringValue(styleMap, "textColor", "text_color"), 50));
+        style.setFontFamily(clamp(getStringValue(styleMap, "fontFamily", "font_family"), 100));
+        style.setFontStyle(clamp(getStringValue(styleMap, "fontStyle", "font_style"), 50));
 
         Object colorsObj = styleMap.get("colors");
         if (colorsObj != null) {
@@ -504,6 +504,11 @@ public class GraphController {
         }
 
         graphStyleOverrideRepository.save(style);
+    }
+
+    /** Truncates to the backing varchar width so an oversized value can never fail the whole save. */
+    private String clamp(String val, int max) {
+        return val != null && val.length() > max ? val.substring(0, max) : val;
     }
 
     private String getStringValue(Map<?, ?> map, String camelKey, String snakeKey) {
