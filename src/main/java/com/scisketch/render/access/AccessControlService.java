@@ -655,6 +655,31 @@ public class AccessControlService {
      * same "simpler and equally correct at this scale" tradeoff as the ancestor
      * walk above, not a recursive CTE. */
     public Page<Sketch> listSharedWithMe(String userId, String search, Pageable pageable) {
+        SharedScope scope = sharedScope(userId);
+        if (scope.isEmpty()) {
+            return Page.empty(pageable);
+        }
+        return sketchRepository.findSharedWithMe(userId, scope.folderIds(), scope.sketchIds(), search, pageable);
+    }
+
+    /** Same union as {@link #listSharedWithMe}, restricted to illustrations -- the poster
+     * "From illustration" picker's Shared tab. */
+    public Page<Sketch> listSharedIllustrationsWithMe(String userId, String search, Pageable pageable) {
+        SharedScope scope = sharedScope(userId);
+        if (scope.isEmpty()) {
+            return Page.empty(pageable);
+        }
+        return sketchRepository.findSharedIllustrationsWithMe(userId, scope.folderIds(), scope.sketchIds(), search, pageable);
+    }
+
+    /**
+     * The folders (with descendants) and sketches shared with the caller, resolved exactly as
+     * {@link #listSharedWithMe} always has: direct user shares, org shares for the caller's single
+     * ACTIVE org, and folders reached through a shared folder. Collections are never empty -- a
+     * sentinel that cannot match a real id stands in for "none of this kind" because JPQL's IN
+     * rejects an empty collection. {@link SharedScope#isEmpty()} says when both are sentinels.
+     */
+    public SharedScope sharedScope(String userId) {
         String activeOrgId = currentOrgResolver.resolve(userId);
 
         Set<String> directFolderIds = new HashSet<>();
@@ -678,14 +703,14 @@ public class AccessControlService {
             }
         }
 
-        if (allFolderIds.isEmpty() && sketchIds.isEmpty()) {
-            return Page.empty(pageable);
-        }
-        // JPQL's IN rejects an empty collection -- a sentinel that can never match a
-        // real id stands in for "nothing of this kind" instead.
+        boolean empty = allFolderIds.isEmpty() && sketchIds.isEmpty();
         List<String> folderIdParam = allFolderIds.isEmpty() ? List.of("__none__") : List.copyOf(allFolderIds);
         List<String> sketchIdParam = sketchIds.isEmpty() ? List.of("__none__") : List.copyOf(sketchIds);
-        return sketchRepository.findSharedWithMe(userId, folderIdParam, sketchIdParam, search, pageable);
+        return new SharedScope(folderIdParam, sketchIdParam, empty);
+    }
+
+    /** Result of {@link #sharedScope}: ready-to-bind id collections plus an emptiness flag. */
+    public record SharedScope(List<String> folderIds, List<String> sketchIds, boolean isEmpty) {
     }
 
     /** The folders directly shared with the caller (not their descendants -- this

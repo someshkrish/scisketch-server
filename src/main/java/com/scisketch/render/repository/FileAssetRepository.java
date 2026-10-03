@@ -47,6 +47,16 @@ public interface FileAssetRepository extends JpaRepository<FileAsset, String> {
 
     List<FileAsset> findByUser_IdAndCategoryOrderByCreatedAtDesc(String userId, FileCategory category);
 
+    /** Paginated listing of a user's files in one category, newest first; {@code search} (pre-lowercased
+     * and wrapped in %, or null) matches the stored key, which ends with the original file name. */
+    @Query("SELECT f FROM FileAsset f WHERE f.user.id = :userId AND f.category = :category " +
+           "AND (:search IS NULL OR LOWER(f.path) LIKE :search) ORDER BY f.createdAt DESC")
+    org.springframework.data.domain.Page<FileAsset> pageByUserAndCategory(
+            @Param("userId") String userId,
+            @Param("category") FileCategory category,
+            @Param("search") String search,
+            org.springframework.data.domain.Pageable pageable);
+
     /** Looks up a FileAsset by its actual storage location rather than its id -- backs
      * FileService.requireOwnedByKey, for callers that only have a raw bucket+key pair. */
     Optional<FileAsset> findByBucketAndPath(String bucket, String path);

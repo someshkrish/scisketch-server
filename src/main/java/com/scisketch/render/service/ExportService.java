@@ -30,14 +30,9 @@ import java.util.regex.Pattern;
 public class ExportService {
     private static final Logger LOGGER = Logger.getLogger(ExportService.class.getName());
 
-    // Phase 10c -- matches both the "/api/s3/download/{fileId}" form the
-    // client stores (its own relative fetch path) and the bare
-    // "/s3/download/{fileId}" form, so this doesn't depend on the client's
-    // proxy prefix convention.
-    private static final Pattern UPLOAD_URL_PATTERN = Pattern.compile("/s3/download/([^/?\"]+)");
-
     private final ExportJobRepository exportJobRepository;
     private final FileService fileService;
+    private final SceneGraphImageInliner imageInliner;
     private final FileAssetRepository fileAssetRepository;
     private final EntitlementService entitlementService;
     private final RestTemplate restTemplate;
@@ -65,6 +60,7 @@ public class ExportService {
 
     public ExportService(ExportJobRepository exportJobRepository,
                          FileService fileService,
+                         SceneGraphImageInliner imageInliner,
                          FileAssetRepository fileAssetRepository,
                          EntitlementService entitlementService,
                          RestTemplate restTemplate,
@@ -72,6 +68,7 @@ public class ExportService {
                          CurrentOrgResolver currentOrgResolver) {
         this.exportJobRepository = exportJobRepository;
         this.fileService = fileService;
+        this.imageInliner = imageInliner;
         this.fileAssetRepository = fileAssetRepository;
         this.entitlementService = entitlementService;
         this.restTemplate = restTemplate;
@@ -120,7 +117,10 @@ public class ExportService {
                 // sent as-is -- inline the actual bytes as a data: URL in THIS
                 // in-memory payload copy only. sceneGraph is never written back
                 // to S3 by this method, so the stored file is untouched either way.
-                inlineUploadedImages(sceneGraph, new HashMap<>());
+                // Inlining is done AS the exporting user: a file id found in the scene graph is
+                // only read if that user may read it (FileAccessService). Without the check, a
+                // scene graph carrying another user's file id could be exported to read it.
+                imageInliner.inline(sceneGraph, user.getId());
 
                 // 2. Prepare Payload
                 Map<String, Object> payload = new HashMap<>();
@@ -287,66 +287,4 @@ public class ExportService {
             return null;
         }
     }
-
-    /**
-     * Recursively walks a parsed scene graph looking for {@code image} nodes
-     * whose {@code properties.url} is an uploaded file's short reference, and
-     * replaces that url with an inlined {@code data:} URL so the (unauthenticated)
-     * export renderer can actually fetch it. Mutates the given tree in place --
-     * the caller owns a fresh, throwaway parse of the scene graph, not the
-     * live stored copy, so this never touches anything persisted.
-     */
-    @SuppressWarnings("unchecked")
-    private void inlineUploadedImages(Object node, Map<String, String> dataUrlCache) {
-        if (node instanceof Map) {
-            Map<String, Object> map = (Map<String, Object>) node;
-            if ("image".equals(map.get("type")) && map.get("properties") instanceof Map) {
-                Map<String, Object> properties = (Map<String, Object>) map.get("properties");
-                Object urlObj = properties.get("url");
-                if (urlObj instanceof String) {
-                    String fileId = extractUploadFileId((String) urlObj);
-                    if (fileId != null) {
-                        String dataUrl = dataUrlCache.computeIfAbsent(fileId, this::resolveUploadDataUrl);
-                        if (dataUrl != null) {
-                            properties.put("url", dataUrl);
-                        }
-                        // A malformed/deleted upload leaves the short reference in
-                        // place rather than failing the export -- the exported
-                        // image comes out blank for that one node, same as today,
-                        // instead of losing every slide in the job.
-                    }
-                }
-            }
-            for (Object value : map.values()) {
-                inlineUploadedImages(value, dataUrlCache);
-            }
-        } else if (node instanceof List) {
-            for (Object item : (List<?>) node) {
-                inlineUploadedImages(item, dataUrlCache);
-            }
-        }
-    }
-
-    private String extractUploadFileId(String url) {
-        Matcher matcher = UPLOAD_URL_PATTERN.matcher(url);
-        return matcher.find() ? matcher.group(1) : null;
-    }
-
-    /** Downloads one uploaded file's bytes and returns a data: URL, or null if it can't be resolved. */
-    private String resolveUploadDataUrl(String fileId) {
-        try {
-            FileAsset file = fileAssetRepository.findById(fileId).orElse(null);
-            if (file == null) return null;
-            byte[] bytes;
-            try (InputStream is = fileService.download(fileId)) {
-                bytes = is.readAllBytes();
-            }
-            String contentType = file.getContentType() != null ? file.getContentType() : "application/octet-stream";
-            return "data:" + contentType + ";base64," + Base64.getEncoder().encodeToString(bytes);
-        } catch (Exception e) {
-            LOGGER.warning("Could not inline uploaded image " + fileId + " for export: " + e.getMessage());
-            return null;
-        }
-    }
 }
-

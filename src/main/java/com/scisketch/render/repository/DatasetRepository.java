@@ -20,4 +20,10 @@ public interface DatasetRepository extends JpaRepository<Dataset, String> {
      * runs -- unlike the owner-filtered overload above, this returns every dataset under
      * the project regardless of which collaborator created it. */
     List<Dataset> findByProjectIdOrderByCreatedAtDesc(String projectId);
+
+    /** Sketch ("project") ids whose dataset is backed by the given file -- FileAccessService: a dataset's
+     * data file is readable by anyone who can VIEW the sketch the dataset belongs to. */
+    @org.springframework.data.jpa.repository.Query("SELECT d.projectId FROM Dataset d WHERE d.file.id = :fileId AND d.projectId IS NOT NULL")
+    List<String> findProjectIdsByFileId(@org.springframework.data.repository.query.Param("fileId") String fileId,
+                                        org.springframework.data.domain.Pageable pageable);
 }

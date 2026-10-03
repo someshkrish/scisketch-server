@@ -22,4 +22,8 @@ public interface SketchMetaRepository extends JpaRepository<SketchMeta, String> 
     @Transactional
     @Query("DELETE FROM SketchMeta sm WHERE sm.sketch.id = :sketchId")
     void deleteBySketchId(@Param("sketchId") String sketchId);
+
+    /** Slide count per sketch for a batch of sketches (one query for a whole page of picker cards). */
+    @Query("SELECT m.sketch.id, COUNT(m) FROM SketchMeta m WHERE m.sketch.id IN :sketchIds GROUP BY m.sketch.id")
+    List<Object[]> countSlidesBySketchIds(@Param("sketchIds") java.util.Collection<String> sketchIds);
 }

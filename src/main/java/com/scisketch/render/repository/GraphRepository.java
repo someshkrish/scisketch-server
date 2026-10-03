@@ -28,4 +28,38 @@ public interface GraphRepository extends JpaRepository<Graph, String> {
                              @Param("datasetId") String datasetId,
                              @Param("search") String search,
                              Pageable pageable);
+
+    /** Sketch ("project") ids of graphs whose rendered image is the given file -- FileAccessService:
+     * a graph image is readable by anyone who can VIEW the sketch the graph belongs to. */
+    @Query("SELECT d.projectId FROM Graph g JOIN g.dataset d WHERE g.imageFile.id = :fileId AND d.projectId IS NOT NULL")
+    List<String> findProjectIdsByImageFileId(@Param("fileId") String fileId, Pageable pageable);
+
+    /** Picker "Mine": graphs (with a rendered image) in sketches the caller owns in their active workspace.
+     * search is passed pre-lowercased and pre-wrapped in % (same convention as searchGraphs). */
+    @Query("SELECT g FROM Graph g JOIN g.dataset d " +
+           "WHERE g.imageFile IS NOT NULL " +
+           "AND d.projectId IN (SELECT s.id FROM Sketch s WHERE s.owner.id = :userId AND s.org.id = :orgId) " +
+           "AND (:datasetId IS NULL OR d.id = :datasetId) " +
+           "AND (:search IS NULL OR LOWER(g.name) LIKE :search OR LOWER(d.name) LIKE :search OR LOWER(g.type) LIKE :search)")
+    Page<Graph> findPickableMine(@Param("userId") String userId,
+                                 @Param("orgId") String orgId,
+                                 @Param("datasetId") String datasetId,
+                                 @Param("search") String search,
+                                 Pageable pageable);
+
+    /** Picker "Shared": graphs (with a rendered image) in sketches someone else owns that are shared with the
+     * caller, directly, via their active org, or through a shared folder (folderIds already includes descendants,
+     * see AccessControlService.sharedScope). */
+    @Query("SELECT g FROM Graph g JOIN g.dataset d " +
+           "WHERE g.imageFile IS NOT NULL " +
+           "AND d.projectId IN (SELECT s.id FROM Sketch s WHERE s.owner.id <> :userId " +
+           "     AND (s.folder.id IN :folderIds OR s.id IN :sketchIds)) " +
+           "AND (:datasetId IS NULL OR d.id = :datasetId) " +
+           "AND (:search IS NULL OR LOWER(g.name) LIKE :search OR LOWER(d.name) LIKE :search OR LOWER(g.type) LIKE :search)")
+    Page<Graph> findPickableShared(@Param("userId") String userId,
+                                   @Param("folderIds") java.util.Collection<String> folderIds,
+                                   @Param("sketchIds") java.util.Collection<String> sketchIds,
+                                   @Param("datasetId") String datasetId,
+                                   @Param("search") String search,
+                                   Pageable pageable);
 }

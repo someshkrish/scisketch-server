@@ -18,8 +18,13 @@ import com.scisketch.render.repository.ExportJobRepository;
 import com.scisketch.render.repository.FolderRepository;
 import com.scisketch.render.repository.PublishedSketchRepository;
 import com.scisketch.render.repository.SketchMetaRepository;
+import com.scisketch.render.repository.SketchRenderAssetRepository;
 import com.scisketch.render.service.CurrentOrgResolver;
 import com.scisketch.render.service.FileService;
+import com.scisketch.render.service.RenditionRenderService;
+import com.scisketch.render.service.RenditionService;
+import com.scisketch.render.service.SceneGraphImageInliner;
+import com.scisketch.render.service.SketchFileRefService;
 import com.scisketch.render.service.ThumbnailRenderService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
@@ -62,7 +67,12 @@ public class SketchController {
     private final GraphRepository graphRepository;
     private final SketchMetaRepository sketchMetaRepository;
     private final PublishedSketchRepository publishedSketchRepository;
+    private final SketchRenderAssetRepository sketchRenderAssetRepository;
     private final FileService fileService;
+    private final SketchFileRefService sketchFileRefService;
+    private final RenditionService renditionService;
+    private final RenditionRenderService renditionRenderService;
+    private final SceneGraphImageInliner imageInliner;
     private final ThumbnailRenderService thumbnailRenderService;
     private final AccessControlService accessControlService;
     private final CurrentOrgResolver currentOrgResolver;
@@ -77,7 +87,12 @@ public class SketchController {
                             GraphRepository graphRepository,
                             SketchMetaRepository sketchMetaRepository,
                             PublishedSketchRepository publishedSketchRepository,
+                            SketchRenderAssetRepository sketchRenderAssetRepository,
                             FileService fileService,
+                            SketchFileRefService sketchFileRefService,
+                            RenditionService renditionService,
+                            RenditionRenderService renditionRenderService,
+                            SceneGraphImageInliner imageInliner,
                             ThumbnailRenderService thumbnailRenderService,
                             AccessControlService accessControlService,
                             CurrentOrgResolver currentOrgResolver,
@@ -90,7 +105,12 @@ public class SketchController {
         this.graphRepository = graphRepository;
         this.sketchMetaRepository = sketchMetaRepository;
         this.publishedSketchRepository = publishedSketchRepository;
+        this.sketchRenderAssetRepository = sketchRenderAssetRepository;
         this.fileService = fileService;
+        this.sketchFileRefService = sketchFileRefService;
+        this.renditionService = renditionService;
+        this.renditionRenderService = renditionRenderService;
+        this.imageInliner = imageInliner;
         this.thumbnailRenderService = thumbnailRenderService;
         this.accessControlService = accessControlService;
         this.currentOrgResolver = currentOrgResolver;
@@ -265,10 +285,22 @@ public class SketchController {
 
             sketchRepository.save(sketch);
 
+            // Parse the scene graph ONCE and reuse it for the three consumers below (slide
+            // metadata, file references, thumbnail). It used to be parsed separately for
+            // each; on a large poster, once a minute, that is wasted work. A parse failure
+            // is non-fatal for the save itself -- the bytes are already stored above -- and
+            // just skips the derived data until the next save.
+            Map<String, Object> parsedSceneGraph = null;
+            try {
+                parsedSceneGraph = objectMapper.readValue(sceneGraphJson, Map.class);
+            } catch (Exception e) {
+                LOGGER.warning("Could not parse scene graph for derived data on sketch " + id + ": " + e.getMessage());
+            }
+
             // Extract slides metadata and update sketchmeta table
-            if (sketch.getType() == 1) {
+            if (parsedSceneGraph != null && sketch.getType() == 1) {
                 try {
-                    Map<String, Object> sceneGraph = objectMapper.readValue(sceneGraphJson, Map.class);
+                    Map<String, Object> sceneGraph = parsedSceneGraph;
                     if (sceneGraph.containsKey("layers") && sceneGraph.get("layers") instanceof List) {
                         List<?> list = (List<?>) sceneGraph.get("layers");
                         sketchMetaRepository.deleteBySketchId(id);
@@ -293,12 +325,57 @@ public class SketchController {
                 }
             }
 
+            // Keep one render-asset row per slide (name, order, content hash) so the picker can
+            // list slides without opening the scene graph. Rows only; previews are rendered by
+            // the platform job in a later step. Illustrations only, and never fails the save.
+            if (parsedSceneGraph != null && sketch.getType() == 1) {
+                try {
+                    RenditionService.SlideSyncResult slides = renditionService.syncSlides(sketch, parsedSceneGraph);
+                    if (slides.created() > 0 || slides.updated() > 0 || slides.removed() > 0) {
+                        LOGGER.info("Slide render assets for sketch " + id + ": +" + slides.created() + " ~" + slides.updated()
+                                + " -" + slides.removed() + " pending " + slides.pendingSlideIds().size());
+                    }
+                    // Render the previews of new/changed slides in the background (coalesced per sketch).
+                    if (!slides.pendingSlideIds().isEmpty()) {
+                        renditionRenderService.enqueue(id);
+                    }
+                } catch (Exception e) {
+                    LOGGER.warning("Could not update slide render assets for sketch " + id + ": " + e.getMessage());
+                }
+            }
+
+            // Record which stored files this scene graph points at, so people the sketch is
+            // shared with can load its images (FileAccessService). Runs for every sketch type
+            // and never fails the save: a stale reference list only means an image may be
+            // unreadable to a viewer until the next save rebuilds it.
+            if (parsedSceneGraph != null) {
+                try {
+                    SketchFileRefService.SyncResult refs = sketchFileRefService.syncRefs(id, userId, parsedSceneGraph);
+                    if (refs.added() > 0 || refs.removed() > 0 || refs.skipped() > 0) {
+                        LOGGER.info("File refs for sketch " + id + ": +" + refs.added() + " -" + refs.removed()
+                                + " skipped " + refs.skipped() + " of " + refs.total() + " candidates");
+                    }
+                } catch (Exception e) {
+                    LOGGER.warning("Could not update file references for sketch " + id + ": " + e.getMessage());
+                }
+            }
+
             // Asynchronously trigger thumbnail render in background
-            try {
-                Map<String, Object> sceneGraph = objectMapper.readValue(sceneGraphJson, Map.class);
-                thumbnailRenderService.renderThumbnailAsync(userId, id, sceneGraph);
-            } catch (Exception e) {
-                LOGGER.warning("Could not trigger async thumbnail render: " + e.getMessage());
+            if (parsedSceneGraph != null) {
+                try {
+                    // The thumbnail renderer is unauthenticated and cannot load /s3/download image references, so an
+                    // illustration's uploaded images (an imported graph, a picture) came out blank. Send only the first
+                    // slide (all the thumbnail shows) with its images inlined as the saving user. Posters are left as before.
+                    Map<String, Object> thumbnailGraph = parsedSceneGraph;
+                    if (sketch.getType() == 1 && parsedSceneGraph.get("layers") instanceof List<?> layers && !layers.isEmpty()) {
+                        thumbnailGraph = new HashMap<>(parsedSceneGraph);
+                        thumbnailGraph.put("layers", new java.util.ArrayList<>(List.of(layers.get(0))));
+                        imageInliner.inline(thumbnailGraph, userId);
+                    }
+                    thumbnailRenderService.renderThumbnailAsync(userId, id, thumbnailGraph);
+                } catch (Exception e) {
+                    LOGGER.warning("Could not trigger async thumbnail render: " + e.getMessage());
+                }
             }
 
             return ResponseEntity.ok(Map.of("synced", true, "fileId", sketch.getFile().getId()));
@@ -401,6 +478,10 @@ public class SketchController {
             // Capture these before the sketch row goes -- afterwards the references are gone.
             String fileId = sketch.getFile() != null ? sketch.getFile().getId() : null;
             String thumbnailFileId = sketch.getThumbnailFile() != null ? sketch.getThumbnailFile().getId() : null;
+            // sketch_render_assets rows cascade-delete with the sketch (DB level), but the preview
+            // files they point at do not -- capture their ids now, delete the files after step 2.
+            List<String> previewFileIds = sketchRenderAssetRepository.findLowFileIdsBySketchId(id);
+            // sketch_file_refs rows also cascade-delete with the sketch; nothing to do for them here.
 
             // 1. Rows pointing at the sketch.
             exportJobRepository.deleteBySketch(sketch);
@@ -416,6 +497,9 @@ public class SketchController {
             // 3. Now the file rows are unreferenced and safe to remove (drops S3 objects too).
             fileService.delete(fileId);
             fileService.delete(thumbnailFileId);
+            for (String previewFileId : previewFileIds) {
+                fileService.delete(previewFileId);
+            }
 
             return ResponseEntity.ok(Map.of("message", "Sketch deleted successfully", "id", id));
         } catch (ResponseStatusException e) {

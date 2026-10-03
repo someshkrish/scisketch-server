@@ -51,7 +51,7 @@ class ExportServiceTest {
         FileAssetRepository fileAssetRepository = mock(FileAssetRepository.class);
         EntitlementService entitlementService = mock(EntitlementService.class);
         restTemplate = mock(RestTemplate.class);
-        exportService = new ExportService(exportJobRepository, fileService, fileAssetRepository,
+        exportService = new ExportService(exportJobRepository, fileService, mock(SceneGraphImageInliner.class), fileAssetRepository,
                 entitlementService, restTemplate, new ServiceIdentityTokenService(), mock(CurrentOrgResolver.class));
         ReflectionTestUtils.setField(exportService, "springServiceSecret", "spring-secret");
         ReflectionTestUtils.setField(exportService, "downloadBucket", "sketch-download");

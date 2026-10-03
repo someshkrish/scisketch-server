@@ -68,4 +68,24 @@ public interface SketchRepository extends JpaRepository<Sketch, String> {
             @Param("search") String search,
             Pageable pageable
     );
+
+    /** Same as {@link #findSharedWithMe} but only illustrations (type is neither poster 3 nor graph 4,
+     * the same rule SketchController.listSketches uses for category=illustration). Backs the poster
+     * "From illustration" picker's Shared tab. */
+    @Query("SELECT s FROM Sketch s WHERE s.owner.id <> :userId " +
+           "AND s.type NOT IN (3, 4) " +
+           "AND (s.folder.id IN :folderIds OR s.id IN :sketchIds) " +
+           "AND (:search IS NULL OR :search = '' OR LOWER(s.name) LIKE LOWER(CONCAT('%', :search, '%')))")
+    Page<Sketch> findSharedIllustrationsWithMe(
+            @Param("userId") String userId,
+            @Param("folderIds") Collection<String> folderIds,
+            @Param("sketchIds") Collection<String> sketchIds,
+            @Param("search") String search,
+            Pageable pageable
+    );
+
+    /** Sketches whose thumbnail is the given file -- FileAccessService: a thumbnail is readable by
+     * anyone who can VIEW its sketch (it is in no scene graph, so sketch_file_refs cannot cover it). */
+    @Query("SELECT s.id FROM Sketch s WHERE s.thumbnailFile.id = :fileId")
+    List<String> findIdsByThumbnailFileId(@Param("fileId") String fileId, Pageable pageable);
 }

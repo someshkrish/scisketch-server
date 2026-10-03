@@ -34,7 +34,9 @@ public class StorageController {
             FileCategory.PROTEIN, FileCategory.UPLOAD);
 
     private static final List<FileCategory> EXCLUDED_CATEGORIES = List.of(
-            FileCategory.EXPORT, FileCategory.PUBLISHED_TEMPLATE);
+            FileCategory.EXPORT, FileCategory.PUBLISHED_TEMPLATE,
+            // System-generated previews: never the user's or the workspace's storage.
+            FileCategory.RENDITION);
 
     private final FileAssetRepository fileAssetRepository;
     private final OrganizationService organizationService;

@@ -6,10 +6,10 @@ Spring Boot backend for SciSketch — a scientific illustration and protein visu
 
 ## Database ER Diagram
 
-> **Tables** (40): `users`, `password_credentials`, `user_identities`, `revoked_tokens`, `user_session_state`, `user_preferences`, `organizations`, `org_memberships`, `org_staff`, `org_invite_codes`, `org_join_requests`, `notifications`, `files`, `folders`, `folder_shares`, `sketch_shares`, `resource_share_links`, `sketches`, `sketch_meta`, `published_sketches`, `published_sketch_meta`, `published_sketch_metrics`, `user_published_sketches_mapping`, `datasets`, `sub_datasets`, `sheet_column_types`, `graphs`, `graph_configs`, `graph_filters`, `graph_style_overrides`, `analyses`, `protein_recent`, `icons`, `icon_categories`, `icon_subcategories`, `icon_tags`, `icon_parts`, `export_jobs`, `cloud_storage_connections`, `cloud_export_targets`
+> **Tables** (42): `users`, `password_credentials`, `user_identities`, `revoked_tokens`, `user_session_state`, `user_preferences`, `organizations`, `org_memberships`, `org_staff`, `org_invite_codes`, `org_join_requests`, `notifications`, `files`, `folders`, `folder_shares`, `sketch_shares`, `resource_share_links`, `sketches`, `sketch_meta`, `sketch_file_refs`, `sketch_render_assets`, `published_sketches`, `published_sketch_meta`, `published_sketch_metrics`, `user_published_sketches_mapping`, `datasets`, `sub_datasets`, `sheet_column_types`, `graphs`, `graph_configs`, `graph_filters`, `graph_style_overrides`, `analyses`, `protein_recent`, `icons`, `icon_categories`, `icon_subcategories`, `icon_tags`, `icon_parts`, `export_jobs`, `cloud_storage_connections`, `cloud_export_targets`
 > **Enums** (stored as strings via `@Enumerated(EnumType.STRING)`): `AuthProvider`, `ProcessingStatus`, `SourceType`, `SharePermission`, `MembershipRole`, `MembershipStatus`, `JoinRequestStatus`, `NotificationType`, `FileCategory`, `CloudProvider`
 >
-> Flyway owns schema creation/changes in **both** dev and prod (`src/main/resources/db/migration/`, `V1`–`V10`, one file per domain below — no live environment existed yet when this was set up, so the schema was written clean from the start rather than as incremental patches). Hibernate is `ddl-auto=validate`-only everywhere, never `create`/`update`. Dev's `app.db-init-mode` only controls whether/how Flyway runs on a given local startup — `cold` drops the schema and replays every migration from scratch, `warm` (the default) skips Flyway entirely and just boots against whatever schema is already there; see `JpaConfig`. See "Adding a schema change" below for how a new table or column ships incrementally from here on. The diagram below reflects the actual current schema, grouped by domain to stay readable; cross-domain relationships are called out under each group and in "Cross-domain relationships" at the end.
+> Flyway owns schema creation/changes in **both** dev and prod (`src/main/resources/db/migration/`, `V1`–`V12`: `V1`–`V10` one file per domain below, `V11` adds `sketch_file_refs` and `sketch_render_assets`, `V12` adds lookup indexes for the file-access rules — no live environment existed yet when this was set up, so the schema was written clean from the start rather than as incremental patches). Hibernate is `ddl-auto=validate`-only everywhere, never `create`/`update`. Dev's `app.db-init-mode` only controls whether/how Flyway runs on a given local startup — `cold` drops the schema and replays every migration from scratch, `warm` (the default) skips Flyway entirely and just boots against whatever schema is already there; see `JpaConfig`. See "Adding a schema change" below for how a new table or column ships incrementally from here on. The diagram below reflects the actual current schema, grouped by domain to stay readable; cross-domain relationships are called out under each group and in "Cross-domain relationships" at the end.
 
 ### Adding a schema change
 
@@ -31,7 +31,7 @@ Two rules that matter given how this schema's history started:
 cd scisketch-server && ./mvnw test -Dtest=EntitySchemaValidationTest
 ```
 
-[`EntitySchemaValidationTest`](src/test/java/com/scisketch/render/EntitySchemaValidationTest.java) is the automated version of the check above: it spins up a throwaway Postgres via Testcontainers, runs every migration on it from empty (`V1` → `V10`, the same as local `cold` mode), then boots Hibernate with `ddl-auto=validate` against that freshly-built schema. If any `@Entity` in `com.scisketch.render.modal` doesn't match exactly what the migrations produce — a missing column, a missing table, a wrong type — this fails immediately with the exact mismatch (e.g. `Schema-validation: missing column [org_id] in table [files]`), rather than surfacing later as a runtime failure on `ddl-auto=validate` in prod. It needs a local Docker daemon (to run the container) but never touches your real dev/prod database — a fresh container is created and destroyed per run. Runs as part of a plain `mvn test`/`mvn package` too, no extra flags needed once Docker is available.
+[`EntitySchemaValidationTest`](src/test/java/com/scisketch/render/EntitySchemaValidationTest.java) is the automated version of the check above: it spins up a throwaway Postgres via Testcontainers, runs every migration on it from empty (`V1` → `V12`, the same as local `cold` mode), then boots Hibernate with `ddl-auto=validate` against that freshly-built schema. If any `@Entity` in `com.scisketch.render.modal` doesn't match exactly what the migrations produce — a missing column, a missing table, a wrong type — this fails immediately with the exact mismatch (e.g. `Schema-validation: missing column [org_id] in table [files]`), rather than surfacing later as a runtime failure on `ddl-auto=validate` in prod. It needs a local Docker daemon (to run the container) but never touches your real dev/prod database — a fresh container is created and destroyed per run. Runs as part of a plain `mvn test`/`mvn package` too, no extra flags needed once Docker is available.
 
 ### 1. Identity & Auth
 
@@ -182,7 +182,7 @@ erDiagram
 
 ### 3. Storage
 
-`files` is the single centralized object-storage ledger (`FileAsset` entity, see root `CLAUDE.md` convention #5) — every other domain below points into it by `fileId` instead of keeping a raw S3 key on its own row. Ownership/read access is `file.user` or `file.is_public`, not key-prefix parsing. `org_id` is stamped once at creation from the caller's active workspace (`CurrentOrgContext`, via `FileService.registerExisting`, the single choke point for all file creation) and is nullable since not every file is necessarily created with a resolvable active-org context; storage usage rollups (`/dashboard/storage`) sum by this column.
+`files` is the single centralized object-storage ledger (`FileAsset` entity, see root `CLAUDE.md` convention #5) — every other domain below points into it by `fileId` instead of keeping a raw S3 key on its own row. Read access is decided by `FileAccessService.requireReadable`: the file is public, or the caller owns it, or the file is listed in `sketch_file_refs` for a sketch the caller can VIEW (or, for `RENDITION` previews, belongs to such a sketch via `sketch_render_assets`) — never key-prefix parsing. Owner-only checks (`FileService.requireOwned`/`requireOwnedByKey`) remain for callers that must stay owner-only. `org_id` is stamped once at creation from the caller's active workspace (`CurrentOrgContext`, via `FileService.registerExisting`, the single choke point for all file creation) and is nullable since not every file is necessarily created with a resolvable active-org context; storage usage rollups (`/dashboard/storage`) sum by this column.
 
 ```mermaid
 erDiagram
@@ -203,6 +203,8 @@ erDiagram
     users         ||--o{ files : "owns many"
     organizations ||--o{ files : "workspace of (optional)"
 ```
+
+`FileCategory.RENDITION` is system storage (derived previews): it is excluded from the usage rollups (`StorageController.EXCLUDED_CATEGORIES`) so it never counts toward a user's or workspace's storage. The category list is duplicated in the `files_category_check` DB constraint, which `V11` replaces to add it — the Java enum and that constraint must always change together.
 
 Referenced (by `fileId`) from: `users` (avatar), `sketches`, `datasets`, `sub_datasets`, `graphs`, `protein_recent`, `published_sketches`, `export_jobs`, `icons` — see each domain's diagram below for the exact columns.
 
@@ -345,6 +347,42 @@ erDiagram
     published_sketches  ||--o{ user_published_sketches_mapping : "copied by many users"
     sketches             ||--o{ user_published_sketches_mapping : "copy recorded as"
 ```
+
+#### Sketch file references and render assets (`V11`)
+
+```mermaid
+erDiagram
+    sketch_file_refs {
+        VARCHAR(36)       sketch_id    PK "FK → sketches.id, ON DELETE CASCADE"
+        VARCHAR(36)       file_id      PK "FK → files.id, ON DELETE CASCADE"
+        DATETIME          created_at   "NOT NULL"
+    }
+
+    sketch_render_assets {
+        VARCHAR(36)       id            PK "UUID"
+        VARCHAR(36)       sketch_id     FK "→ sketches.id, NOT NULL, ON DELETE CASCADE"
+        VARCHAR(10)       kind          "SLIDE | GRAPH, NOT NULL (CHECK)"
+        VARCHAR(255)      item_id       "slide id or graphs.id, NOT NULL"
+        VARCHAR(255)      item_name
+        INT               position      "slide order; null for graphs"
+        VARCHAR(64)       content_hash  "hash of the source the preview was rendered from"
+        VARCHAR(36)       low_file_id   FK "→ files.id, ON DELETE SET NULL"
+        INT               low_width
+        INT               low_height
+        VARCHAR(10)       status        "PENDING | READY | FAILED, NOT NULL (CHECK)"
+        VARCHAR(1000)     error
+        DATETIME          created_at    "NOT NULL"
+        DATETIME          updated_at    "NOT NULL"
+    }
+
+    sketches ||--o{ sketch_file_refs : "scene graph points at"
+    files    ||--o{ sketch_file_refs : "is referenced by"
+    sketches ||--o{ sketch_render_assets : "has previews"
+    files    |o--o{ sketch_render_assets : "low-res preview"
+```
+
+- **`sketch_file_refs`** (`SketchFileRef`, composite key `SketchFileRefId`) answers "which stored files does this sketch's scene graph point at?". It is what lets people a sketch is shared with load the owner's images: `FileAccessService` allows a file when it is listed here for a sketch the caller can VIEW. Rebuilt on every scene-graph save by `SketchFileRefService` (every UUID-shaped token in the scene graph that is a real `files.id`; a new reference is only recorded when the saving user could already read the file). Unique per `(sketch_id, file_id)`; index on `file_id`. Both FKs cascade, so deleting a sketch or a file never fails on this table; "this upload is still used by N sketches" is a service-level check (`SketchFileRefService.usageCount`).
+- **`sketch_render_assets`** (`SketchRenderAsset`) holds one low-resolution preview per slide or graph for the paginated pickers. Separate from `sketch_meta` because that table is deleted and re-inserted on every save. Unique `(sketch_id, kind, item_id)`. `low_file_id` is a `RENDITION` (system storage) file; deleting a sketch cascades the rows and `SketchController.deleteSketch` deletes the now-orphaned preview files. Schema and delete path ship first; the job that fills it is a later step.
 
 ### 6. Datasets, Graphs & Analyses
 
@@ -635,7 +673,7 @@ Relationships that span two of the diagrams above (both endpoints already shown 
 | `folders` | `sketches` | Contains many (optional — a sketch may live outside any folder) |
 | `sketches` | `sketch_shares`, `export_jobs`, `published_sketches`, `cloud_export_targets` | Has many |
 | `users` | `cloud_storage_connections`, `cloud_export_targets` | Connects/has many (Cloud Export Destinations §10) |
-| `files` | `users` (avatar), `sketches`, `datasets`, `sub_datasets`, `graphs`, `protein_recent`, `published_sketches`, `export_jobs`, `icons` | Backing object storage, via `fileId` |
+| `files` | `users` (avatar), `sketch_file_refs`, `sketch_render_assets`, `sketches`, `datasets`, `sub_datasets`, `graphs`, `protein_recent`, `published_sketches`, `export_jobs`, `icons` | Backing object storage, via `fileId` |
 
 ### Enums
 
@@ -649,7 +687,9 @@ Relationships that span two of the diagrams above (both endpoints already shown 
 | `MembershipStatus` | `org_memberships.status` | `REQUESTED`, `INVITED`, `ACTIVE`, `SUSPENDED`, `REMOVED` |
 | `JoinRequestStatus` | `org_join_requests.status` | `PENDING`, `APPROVED`, `REJECTED` |
 | `NotificationType` | `notifications.type` | `ORG_JOIN_REQUEST`, `ORG_JOIN_APPROVED`, `ORG_JOIN_REJECTED`, `ORG_MEMBER_REMOVED`, `ORG_MEMBER_LEFT` |
-| `FileCategory` | `files.category` | `SKETCH`, `DATASET`, `GRAPH`, `PROTEIN`, `PUBLISHED_TEMPLATE`, `UPLOAD`, `EXPORT`, `ICON`, `SYSTEM_USAGE` |
+| `FileCategory` | `files.category` | `SKETCH`, `DATASET`, `GRAPH`, `PROTEIN`, `PUBLISHED_TEMPLATE`, `UPLOAD`, `EXPORT`, `ICON`, `SYSTEM_USAGE`, `RENDITION` |
+| `RenderAssetKind` | `sketch_render_assets.kind` | `SLIDE`, `GRAPH` |
+| `RenderAssetStatus` | `sketch_render_assets.status` | `PENDING`, `READY`, `FAILED` |
 | `CloudProvider` | `cloud_storage_connections.provider`, `cloud_export_targets.provider` | `GOOGLE_DRIVE`, `ONEDRIVE` |
 
 Three plain (non-`@Enumerated`) string columns also carry a fixed vocabulary, set by application code rather than JPA: `export_jobs.status` (`PENDING`/`RUNNING`/`COMPLETED`/`FAILED`), `export_jobs.format` (`pdf`/`pptx`), and `export_jobs.destination` (`DOWNLOAD` or a `CloudProvider` name, e.g. `GOOGLE_DRIVE`). `sketches.type`/`published_sketches.type` are plain integers (`1`=Illustration, `3`=Poster, `4`=Graph), not a mapped enum. `user_preferences.language` is likewise a plain integer, matching `Language`'s numeric codes rather than a mapped enum.

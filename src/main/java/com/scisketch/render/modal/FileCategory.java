@@ -18,5 +18,10 @@ public enum FileCategory {
     // Platform/account overhead, not user creative content -- avatars and anything
     // similar in future. Deliberately left out of StorageController's
     // DISPLAYED_CATEGORIES, same as ICON, so it never counts toward org storage usage.
-    SYSTEM_USAGE
+    SYSTEM_USAGE,
+    // Derived, system-generated images (low-resolution slide/graph previews for the
+    // pickers). System storage: added to StorageController.EXCLUDED_CATEGORIES so it
+    // never counts toward a user's or workspace's usage. Readable by anyone who can VIEW
+    // the source sketch (FileAccessService), not only the file's owner.
+    RENDITION
 }
