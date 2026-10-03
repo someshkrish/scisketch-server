@@ -1,0 +1,170 @@
+# MCP endpoint (`/mcp`)
+
+Lets Claude use SciSketch through a user's own API token: read your work, organise it, edit illustrations and posters, create datasets and graphs, **see** what it made (slide and graph renders), and delete things when asked. It lives inside
+scisketch-server (no separate service, repo or language): tools call the existing controllers directly,
+so the same permission checks, DTOs and quotas as the web app apply, with no extra HTTP hop.
+
+```
+Claude ──MCP over HTTP (POST /mcp, Bearer sk_sci_…)──► scisketch-server ──► controllers ──► Postgres / storage
+```
+
+## Connect
+
+1. SciSketch → **Account settings → API access → Create token**. *Read only* lets Claude look; to let it change things pick *Illustrations* / *Graphs* (or tick scopes yourself). Delete permissions are never in a preset. Copy the `sk_sci_…` value (shown once).
+2. URL: `http://localhost:8080/mcp` in dev; in production it is the API origin + `/mcp`
+   (behind the web app's `/api` rewrite that is `https://<your-domain>/api/mcp`).
+
+Claude Code:
+
+```bash
+claude mcp add --transport http scisketch http://localhost:8080/mcp \
+  --header "Authorization: Bearer sk_sci_your_token_here"
+```
+
+Claude Desktop (local config only speaks stdio, so use the `mcp-remote` bridge — third-party, untested here):
+
+```json
+{
+  "mcpServers": {
+    "scisketch": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "http://localhost:8080/mcp", "--header", "Authorization:${SCISKETCH_AUTH}"],
+      "env": { "SCISKETCH_AUTH": "Bearer sk_sci_your_token_here" }
+    }
+  }
+}
+```
+
+Then ask Claude to run `whoami`. The token sits in plain text in that config — treat it like a password and revoke it from the same page if it leaks.
+A native claude.ai "connector" needs OAuth (not built; see `MCP_INTEGRATION_PLAN.md` phase 2).
+
+## Tools
+
+**Read**
+
+| Tool | Scope | Returns |
+| :--- | :--- | :--- |
+| `whoami` | `profile:read` | account, plan limits, storage usage |
+| `list_sketches`, `list_shared_sketches`, `list_folders` | `sketch:read` | illustrations/posters (id, name, type, dates) |
+| `get_sketch` | `sketch:read` | details + slide list |
+| `get_sketch_outline` | `sketch:read` | slides, object counts by type, text snippets, **`revision`** — not the raw scene graph |
+| `list_nodes` | `sketch:read` | objects on a slide/poster (id, type, position, size, colours, text), paged, with the `revision`. Poster nodes also carry `style` (every setting the editor's side panel shows) and top-level sections a `share` (`widthPct`/`heightPct` of the poster) |
+| `list_datasets`, `get_dataset_columns` | `dataset:read` | column names/types only, no rows |
+| `list_graphs`, `get_graph` | `graph:read` | chart type, axes, grouping, filters, style (truncated)* |
+| `search_templates` | `library:read` | community template gallery |
+| `get_export_status` | `export:create` | job status (never the download link) |
+| `list_uploads` | `library:read` | the user's own uploaded images (fileId, name, type, size), newest first |
+| `get_poster_guide` | `sketch:read` | the poster-building playbook (question round, design rules, layout behaviour, every setting, canvas presets, build procedure, checklist). Whole or one `section`; our own static text, served from `src/main/resources/mcp/poster-guide.md` |
+| `get_poster_settings` | `sketch:read` | a poster's canvas (px / in / cm, matching preset), colour, background-image flag, theme, spacing, section count, and the size presets `set_poster_canvas` accepts |
+
+\* `get_graph` goes through the editor's `edit-context` endpoint, which creates the graph's derived sub-dataset if it has none yet — an existing side effect, harmless and idempotent.
+
+**Look** (return a picture the model can see; use the tighter "heavy" rate limit)
+
+| Tool | Scope | Returns |
+| :--- | :--- | :--- |
+| `render_slide` | `sketch:read` | PNG of one illustration slide |
+| `render_poster` | `sketch:read` | PNG of the whole poster (title banner, sections, text, pictures), scaled so the long side is `maxSide` px (600-2000, default 1400) |
+| `render_graph` | `graph:read` | PNG of a graph drawn from its saved settings, filters and real rows |
+
+**Write** (hidden unless the token has the scope; MCP clients are told which are destructive so they can ask first)
+
+| Tool | Scope | Does |
+| :--- | :--- | :--- |
+| `create_folder`, `rename_folder` | `sketch:write` | folders |
+| `create_sketch`, `create_sketch_from_template`, `rename_sketch`, `move_sketch` | `sketch:write` | new illustration/poster (blank or from a template), rename, move to a folder |
+| `add_slide`, `rename_slide` | `sketch:write` | illustration slides |
+| `add_shapes` | `sketch:write` | up to 25 rect / rounded_rect / circle / ellipse / triangle / diamond / star / pentagon / hexagon / text / line / arrow per call, atomic |
+| `update_nodes` | `sketch:write` | move/resize/recolour/restyle/re-text up to 25 existing objects, atomic. Posters: the editor's whole Text panel for any text block, caption, header or title (font Roboto/Inter/Outfit/Helvetica, size, colour, bold/italic/bold italic, left/center/right/justify, vertical align, line spacing, real bullet/numbered lists, underline) |
+| `style_poster`, `style_poster_node` | `sketch:write` | poster theme (the editor's 12), canvas colour, section/header/banner colours, spacing, background + padding for text boxes (whole poster / per node; sizes in inches), and per node: section/title **borders** (colour, width, edges, per-edge insets), header-bar borders, per-section gap, a picture's **zoom and offset** inside its frame |
+| `set_poster_canvas` | `sketch:write` | the canvas bar: size from the editor's 13 presets or custom width/height (in, cm, mm, px) with optional aspect ratio, plus canvas colour. Fonts/padding/gaps are px and do not scale |
+| `resize_poster_sections`, `resize_poster_blocks` | `sketch:write` | drag a divider between sections (`toPct`/`deltaPct`, same clamping as the editor's resize handles); share a section's height between its blocks by weight |
+| `add_poster_header`, `attach_poster_caption` | `sketch:write` | restore a removed header bar; attach a caption that splits a picture's own cell (the editor's "Add caption") |
+| `set_poster_background_image` | `sketch:write` | the canvas bar's background image: one of the user's uploads behind all sections, or clear it |
+| `add_poster_section`, `add_poster_text` | `sketch:write` | poster title banner / sections (band at an edge, or split an existing section) and text blocks inside them |
+| `add_image`, `add_poster_image` | `sketch:write` | a picture on an illustration slide / in a poster section (heavy bucket): one of the user's uploads, another illustration's slide, or a graph. `add_poster_image` with `replaceNodeId` swaps the picture in an existing frame (keeps fit, zoom, offset) |
+| `create_dataset` | `dataset:write` | a dataset from pasted CSV (comma/semicolon/tab), up to 5000 rows x 50 columns, formula cells defanged |
+| `create_graph`, `update_graph` | `graph:write` | create a graph on a dataset / change name, type, column mapping, filters |
+| `save_graph_preview` | `graph:write` | draw a graph and store the picture as its preview image |
+
+**Delete** (separate delete scopes, never in a preset; every `delete_*` also needs `confirmName` = the item's exact current name)
+
+| Tool | Scope | Does |
+| :--- | :--- | :--- |
+| `remove_nodes` | `sketch:delete` | remove objects from an illustration slide |
+| `remove_poster_node` | `sketch:delete` | the editor's Delete button for any poster element: a section (with its text and pictures), the title banner, a header (bar disappears, `headerHeight` 0), a text block, a caption, or a picture (its attached caption goes too); the layout closes up |
+| `delete_sketch`, `delete_folder` | `sketch:delete` | whole sketch (owner only) / folder (its sketches move to the top level) |
+| `delete_dataset` | `dataset:delete` | a dataset and the graphs built on it |
+| `delete_graph` | `graph:delete` | one graph (its dataset is kept) |
+
+Deliberately **not** available: sharing, share links, publishing, uploading files/workbooks (use the web UI; pictures already uploaded can be placed), and anything
+account-, password-, token-, organisation- or cloud-related. (These stay hard-denied or unexposed; see `MCP_INTEGRATION_PLAN.md` §3.5.)
+
+### The poster guide (`get_poster_guide`)
+
+The guide is one markdown file, `src/main/resources/mcp/poster-guide.md` (also linked as `docs/poster-agent/poster-agent-prompt.md`), split on its `## <n>. Title`
+headings into `role, brief, design, tools, build, diagrams, workarounds, checklist, messages`. Edit that file and redeploy: every connected client gets the new
+text on its next call, nothing to reinstall. The model is pointed to it from three always-visible places because MCP clients never fetch guidance on their own:
+the server `instructions`, the tool's own description ("READ THIS FIRST"), and the `next` field of a `create_sketch` result for a poster.
+`PosterGuideMcpToolsTest` fails if the file stops naming a poster tool that exists (keep the guide and the tools in step); startup fails if the file is missing
+or too long for one result (60 000 chars). Planned, not built: MCP `prompts`/`resources` and a Claude skill/plugin zip serving the same text.
+
+### Stale tool lists ("the tool isn't available in this session")
+
+An MCP client reads `tools/list` once, when it connects, and this server is stateless (no stream to push `tools/list_changed`), so a Claude session
+started before a tool was added never sees it, even though the server has it. `whoami` therefore returns `availableTools` (what the token can call
+right now, identical to `tools/list`); if a tool named there is missing from the client's own list, the fix is to reconnect (`/mcp` in Claude Code) or start
+a new session. The server's instructions tell the model this. (`whoami` itself needs the `profile:read` scope.)
+
+### Editing rules worth knowing
+
+- **Revisions.** Every edit must quote the `revision` from `get_sketch_outline` / `list_nodes` (a content hash) and returns the new one. If the sketch changed
+  meanwhile the edit is refused ("changed since you read it") instead of overwriting the user's work. Edits are serialised per sketch.
+- **Not protected:** the web editor's autosave does not check revisions, so an edit made while the sketch is open in the editor can be overwritten by the
+  next autosave (and the editor can overwrite Claude's edit). Ask the user to close/reload the sketch first.
+- **Coordinates** are slide pixels from the top-left (default slide 960×672); `x,y` is the top-left of the shape (for lines/arrows the start point; set
+  `x2,y2` for the end). Colours are `#RGB`/`#RRGGBB`/`#RRGGBBAA` (`…00` = transparent).
+- **Posters** are layout-managed (a section's position is a grid cell, not pixels), so use `add_poster_section` / `add_poster_text` / `remove_poster_node`;
+  the grid maths is the editor's own `PosterLayoutService`. A blank poster is set up on first use. Add the title banner **last** so it spans the full width
+  (it gets ~15% of the height). Text styling uses the poster's property names (colour = `textColor`, bold = `fontWeight`) — `update_nodes` maps `fill`/`align`/`fontStyle` for you.
+  Shapes on posters are not available (the poster editor has no free-form shapes either). Text defaults are the editor's own (30 px body, 24 px caption on a 4608 px wide canvas), which look small: check with `render_poster` and raise `fontSize` with `update_nodes`.
+- **Pictures** (`add_image`, `add_poster_image`) come from exactly one of: `fileId` (an upload, see `list_uploads`), `sourceSketchId`+`sourceSlideId` (an illustration slide, drawn as a PNG at `dpi`), or `graphId` (re-drawn from its data at `dpi`, or `graphImage:"saved"` for its stored preview). Slides and graphs go through `ImageImportService`, the web app's own import code, so the same checks apply (EDIT on the target, VIEW on the source, plan DPI cap, storage quota, import rate limit) and the result is a NEW upload that shares nothing with its source. An upload must be the caller's own readable PNG/JPEG/WebP (SVG is refused). A picture from outside SciSketch has to be uploaded by the user in the Uploads panel first: a file attached to a chat cannot be passed through a tool, and there is deliberately **no import-from-URL** (that would let injected text make the server fetch arbitrary addresses). Poster frames default to `fit: contain`. `SceneGraphImageInliner` resolves both illustration `image` nodes and poster `imageContainer` frames for the headless renderer (previously poster frames were skipped, which also left poster exports with empty frames).
+- **Poster styling** (`style_poster`, `style_poster_node`) writes the same properties the editor's side bar does: a theme sets section `fillColor`/`headerColor`/`headerTextColor`, the banner's `fillColor`/`textColor` and the canvas `colour`; text boxes use `backgroundFill` and `paddingTop/Right/Bottom/Left` (stored in px, tools take inches); sections use `contentMargin`/`headerHeight`. A header's own `textColor` wins over its section's `headerTextColor` in the renderer, so the tools set both. Bulk text styling skips text on the title banner. `update_nodes` refuses non-text poster nodes (it used to accept a `fill` on a section and silently change nothing).
+- **Text padding:** `padding` (all sides) or `paddingTop/Right/Bottom/Left` on `style_poster_node`, and `textPadding` / `textPaddingX` / `textPaddingY` on `style_poster`, all in inches (the editor's Inner Padding is the same property in px). Text that runs past the right edge of its box was NOT a padding problem: Konva wrapped it with fallback-font metrics before Roboto finished loading, then drew it in the wider real font. `TextNode.tsx` and `ExportRendererPage.jsx` now re-wrap once the exact face has loaded (editor, thumbnails, `render_poster` and exports).
+- **Seeing:** `render_graph` draws via the same chart service as the editor, from a Java port of the client's request builder (`GraphChartRequest`),
+  pinned to the JavaScript original by `GraphChartRequestParityTest` (42 fixtures; regenerate with `src/test/resources/graph-parity/generate_expected.mjs` after any client change).
+  `render_slide` uses the platform service the web export uses. Both return PNG as MCP image content (capped at 2 MB).
+- **Graphs:** `create_graph`/`update_graph` write the same records the graph editor reads. Column names are checked against the dataset, and each chart type must have the columns the editor needs (box/violin need an `xAxis`; pie/donut need `category`+`value`; heatmap/well_plate need `xAxis`+`yAxes`+`value`), otherwise the tool says what is missing instead of saving a graph the editor cannot finish. Sample data to try them: `sample-data/` at the workspace root.
+  The graph editor only draws a graph's preview when the user acts in it (Continue, a style change), never just by opening it, so a graph without a stored picture shows "No graph image available". Therefore `create_graph` and `update_graph` draw and store the preview themselves after the change is committed (best effort: the result's `previewImage` says whether it worked); `save_graph_preview` redraws one on demand, e.g. for graphs made before this.
+- Locked objects are never changed; the structural root node is never touched; each slide is capped at 3000 objects, each sketch at 50 slides.
+
+## How it is secured
+
+| Layer | What |
+| :--- | :--- |
+| Auth | Only `Bearer sk_sci_…` tokens (`ApiTokenAuthFilter`); a browser session cookie is refused (403). Revocation/expiry are immediate. |
+| Handler gate | `McpController` carries `@TokenScope("*")` = "any valid token may reach me". That wildcard is allowed **only** here (a test enforces it). |
+| Tool scope | Each tool declares a scope; checked per call in `McpProtocol`, and hidden from `tools/list` without it. |
+| Resource authz | Tools call the real controllers → `AccessControlService` (owner / shares / folders) still runs. |
+| Transport | Origin allow-list (`mcp.allowed-origins`, default none → any browser `Origin` is refused; DNS-rebinding defence), `MCP-Protocol-Version` check, 64 KB body cap, one message per POST, GET/DELETE → 405 (stateless). |
+| Input | `ToolArg` declarations drive both the advertised JSON Schema and strict validation (id pattern, ranges, enums, lengths, no unknown args). |
+| Output | Whitelisted, size-bounded fields (`McpBounds`); 60 000-char result cap; user text labelled as data; server instructions tell the model not to follow it; controller error messages are never relayed. |
+| Limits & audit | Per-token rate limit (120/min, heavy routes 20/min) plus a tighter **30 data-changing tool calls/min**; each call is audited as `/mcp [tools/call <name> <ids…>]`. |
+
+Kill switches: `mcp.enabled=false` makes `/mcp` 404; `mcp.write-tools-enabled=false` hides and blocks every write tool while keeping reads. Rate limit knobs: `api-token.rate-limit.write-per-minute`.
+
+## Adding a tool
+
+1. Add an `McpTool` to a provider bean (`ReadOnlyMcpTools`, `WriteMcpTools`, `GraphMcpTools`, or a new `McpToolProvider`): name, description, **scope**, `ToolArg`s, handler.
+2. Call the existing controller/service method (so ownership checks and quotas apply); shape results with `McpBounds` (whitelist fields, clip text, cap lists). Never return raw entities.
+3. **Write tools** use `McpTool.write(...)`: a `:write`/`:delete` scope, `destructive=true` if they overwrite or remove content, and they must be safe on their own
+   (validate every value with `ToolArg`; check resource permissions in the service, not just the scope). Scene-graph changes go **only** through `SceneOps` +
+   `SketchEditor` (validated ops, revision check, saved via `SketchController.syncSceneGraph` so thumbnails/metadata/file refs update).
+4. New shape kind? Follow `scisketch-client/src/utils/ShapeGuide.md` first (palette `config` is the property contract), then mirror it in `SceneOps`.
+5. `McpEndpointWebTest` automatically checks scope/read-only/destructive consistency, forbids sharing/publishing/account tool names, and calls every tool.
+
+## Tests
+
+`McpProtocolTest` (protocol, scopes, validation, rate limit, error hygiene), `SceneOpsTest` (node formats, geometry, locks, posters), `SceneGraphSummarizerTest`,
+and `McpEndpointWebTest` (real HTTP + real Postgres: auth, scopes, resource permissions, revision conflicts, folders, illustration editing, view-only shares,
+posters, graphs, revocation, audit, design guardrails).

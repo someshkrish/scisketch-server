@@ -1,5 +1,6 @@
 package com.scisketch.render.controller.v1;
 
+import com.scisketch.render.security.apitoken.TokenScope;
 import com.scisketch.render.modal.Users;
 import com.scisketch.render.repository.UsersRepository;
 import com.scisketch.render.service.CurrentOrgResolver;
@@ -45,6 +46,7 @@ public class EntitlementController {
         this.currentOrgResolver = currentOrgResolver;
     }
 
+    @TokenScope("profile:read")
     @GetMapping("/me")
     public ResponseEntity<?> me(@AuthenticationPrincipal String userId) {
         Users user = usersRepository.findById(userId)

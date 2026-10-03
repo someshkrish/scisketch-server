@@ -51,6 +51,10 @@ public class CsrfHeaderFilter extends OncePerRequestFilter {
         if (SAFE_METHODS.contains(request.getMethod())) {
             return true;
         }
+        // Bearer API tokens can't be attached by a cross-site form/image, so CSRF doesn't apply.
+        if (ApiTokenAuthFilter.AUTH_KIND_API_TOKEN.equals(request.getAttribute(ApiTokenAuthFilter.AUTH_KIND_ATTR))) {
+            return true;
+        }
         String path = request.getRequestURI();
         return EXEMPT_PREFIXES.stream().anyMatch(path::startsWith);
     }

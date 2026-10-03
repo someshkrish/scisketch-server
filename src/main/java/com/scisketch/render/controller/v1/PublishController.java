@@ -1,5 +1,6 @@
 package com.scisketch.render.controller.v1;
 
+import com.scisketch.render.security.apitoken.TokenScope;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -121,6 +122,7 @@ public class PublishController {
      * Lists published templates with filtering, search, sorting, and pagination.
      */
     @GuestAccessible
+    @TokenScope("library:read")
     @GetMapping("/published")
     public ResponseEntity<?> listPublishedTemplates(
             @RequestParam(required = false) Integer type,
@@ -232,6 +234,7 @@ public class PublishController {
      * Retrieves list of predefined illustration categories.
      */
     @GuestAccessible
+    @TokenScope("library:read")
     @GetMapping("/published/categories")
     public ResponseEntity<?> getPredefinedCategories() {
         List<String> categories = List.of(
@@ -453,6 +456,7 @@ public class PublishController {
      * Retrieves full details for a single published template.
      */
     @GuestAccessible
+    @TokenScope("library:read")
     @GetMapping("/published/{id}")
     public ResponseEntity<?> getPublishedTemplate(@PathVariable String id) {
         try {

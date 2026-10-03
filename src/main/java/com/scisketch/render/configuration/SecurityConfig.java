@@ -29,10 +29,13 @@ import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.proc.SecurityContext;
+import com.scisketch.render.filter.ApiTokenAuthFilter;
 import com.scisketch.render.filter.CsrfHeaderFilter;
 import com.scisketch.render.filter.InternalAuthFilter;
 import com.scisketch.render.filter.SecurityFilter;
 import com.scisketch.render.filter.access.GuestAccessResolver;
+import com.scisketch.render.security.apitoken.ApiTokenAuthentication;
+import com.scisketch.render.security.apitoken.TokenScopeResolver;
 
 @Configuration
 public class SecurityConfig {
@@ -53,7 +56,9 @@ public class SecurityConfig {
             SecurityFilter securityFilter,
             InternalAuthFilter internalAuthFilter,
             CsrfHeaderFilter csrfHeaderFilter,
-            GuestAccessResolver guestAccessResolver) throws Exception {
+            ApiTokenAuthFilter apiTokenAuthFilter,
+            GuestAccessResolver guestAccessResolver,
+            TokenScopeResolver tokenScopeResolver) throws Exception {
         http
                 // Spring's token-based CSRF is disabled in favour of the custom-header requirement
                 // enforced by CsrfHeaderFilter, which suits our stateless cookie-JWT SPA.
@@ -80,19 +85,31 @@ public class SecurityConfig {
                         // is permitted here regardless of auth state, so this layer and
                         // SecurityFilter can never drift out of sync again. No literal path
                         // list to maintain: annotate the endpoint, not this class.
-                        .anyRequest().access(guestAwareAuthorization(guestAccessResolver)))
+                        .anyRequest().access(guestAwareAuthorization(guestAccessResolver, tokenScopeResolver)))
                 // Order: validate the internal shared secret first, then user JWT, then CSRF header.
                 .addFilterBefore(securityFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(internalAuthFilter, SecurityFilter.class)
+                // Bearer API tokens (MCP server). Runs before SecurityFilter, which steps aside
+                // for any request this filter authenticated.
+                .addFilterBefore(apiTokenAuthFilter, SecurityFilter.class)
                 .addFilterAfter(csrfHeaderFilter, SecurityFilter.class);
 
         return http.build();
     }
 
     private AuthorizationManager<RequestAuthorizationContext> guestAwareAuthorization(
-            GuestAccessResolver guestAccessResolver) {
+            GuestAccessResolver guestAccessResolver, TokenScopeResolver tokenScopeResolver) {
         return (authentication, context) -> {
             GuestAccessResolver.AccessMode mode = guestAccessResolver.resolve(context.getRequest());
+            if (mode == GuestAccessResolver.AccessMode.PUBLIC) {
+                return new AuthorizationDecision(true);
+            }
+            // An API-token caller is only ever allowed onto handlers that opted in with
+            // @TokenScope and that the token's scopes cover -- including guest-accessible ones,
+            // because once a token authenticates, the controller treats the caller as signed in.
+            if (authentication.get() instanceof ApiTokenAuthentication tokenAuth) {
+                return new AuthorizationDecision(tokenScopeResolver.isAllowed(context.getRequest(), tokenAuth));
+            }
             if (mode != GuestAccessResolver.AccessMode.AUTH_REQUIRED) {
                 return new AuthorizationDecision(true);
             }

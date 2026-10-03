@@ -1,5 +1,6 @@
 package com.scisketch.render.controller.v1;
 
+import com.scisketch.render.security.apitoken.TokenScope;
 import com.scisketch.render.access.AccessControlService;
 import com.scisketch.render.access.AccessLevel;
 import com.scisketch.render.access.ResourceType;
@@ -46,6 +47,7 @@ public class FolderController {
         this.currentOrgResolver = currentOrgResolver;
     }
 
+    @TokenScope("sketch:read")
     @GetMapping("/folders")
     public ResponseEntity<?> listFolders(@AuthenticationPrincipal String userId) {
         try {
@@ -70,6 +72,7 @@ public class FolderController {
     /** Backs the sidebar's "Shared with me" tree -- the folders directly shared with
      * the caller (by name or by org), each shown as its own node exactly like an
      * owned folder is under "Created by me". See AccessControlService.listSharedFolders. */
+    @TokenScope("sketch:read")
     @GetMapping("/folders/shared-with-me")
     public ResponseEntity<?> listSharedFolders(@AuthenticationPrincipal String userId) {
         try {

@@ -1,5 +1,6 @@
 package com.scisketch.render.controller.v1;
 
+import com.scisketch.render.security.apitoken.TokenScope;
 import com.scisketch.render.modal.FileCategory;
 import com.scisketch.render.repository.FileAssetRepository;
 import com.scisketch.render.service.CurrentOrgResolver;
@@ -50,6 +51,7 @@ public class StorageController {
         this.currentOrgResolver = currentOrgResolver;
     }
 
+    @TokenScope("profile:read")
     @GetMapping("/usage")
     public ResponseEntity<?> getUsage(@AuthenticationPrincipal String userId) {
         try {

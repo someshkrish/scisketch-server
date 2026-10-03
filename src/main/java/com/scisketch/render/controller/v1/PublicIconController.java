@@ -1,5 +1,6 @@
 package com.scisketch.render.controller.v1;
 
+import com.scisketch.render.security.apitoken.TokenScope;
 import com.scisketch.render.modal.FileAsset;
 import com.scisketch.render.modal.FileCategory;
 import com.scisketch.render.modal.Icon;
@@ -76,6 +77,7 @@ public class PublicIconController {
         this.iconPartRepository = iconPartRepository;
     }
 
+    @TokenScope("library:read")
     @GetMapping("/published")
     public ResponseEntity<?> listPublished() {
         List<FileAsset> icons = fileAssetRepository.findByCategoryOrderByCreatedAtDesc(FileCategory.ICON);
@@ -89,6 +91,7 @@ public class PublicIconController {
         return IconKeyCodec.toDto(file, icon, tags, parts);
     }
 
+    @TokenScope("library:read")
     @GetMapping("/taxonomy")
     public ResponseEntity<?> taxonomy() {
         List<IconSubcategory> subcategories = iconSubcategoryRepository.findAllByOrderByCategorySlugAscSortOrderAsc();

@@ -1,5 +1,6 @@
 package com.scisketch.render.controller.v1;
 
+import com.scisketch.render.security.apitoken.TokenScope;
 import com.scisketch.render.access.AccessControlService;
 import com.scisketch.render.access.AccessLevel;
 import com.scisketch.render.access.ResourceType;
@@ -84,6 +85,7 @@ public class DatasetController {
         this.bucket = bucket;
     }
 
+    @TokenScope("dataset:read")
     @GetMapping
     public ResponseEntity<?> listDatasets(@AuthenticationPrincipal String userId) {
         try {
@@ -194,6 +196,7 @@ public class DatasetController {
         }
     }
 
+    @TokenScope("dataset:read")
     @GetMapping("/{id}")
     public ResponseEntity<?> getDataset(
             @AuthenticationPrincipal String userId,
@@ -210,6 +213,7 @@ public class DatasetController {
         }
     }
 
+    @TokenScope("dataset:read")
     @GetMapping("/{id}/columns-metadata")
     public ResponseEntity<?> getColumnsMetadata(
             @AuthenticationPrincipal String userId,
@@ -408,6 +412,7 @@ public class DatasetController {
         }
     }
 
+    @TokenScope("dataset:read")
     @GetMapping("/project/{projectId}")
     public ResponseEntity<?> getProjectDatasets(
             @AuthenticationPrincipal String userId,
@@ -523,6 +528,7 @@ public class DatasetController {
         }
     }
 
+    @TokenScope("dataset:read")
     @GetMapping("/{id}/analyses")
     public ResponseEntity<?> getDatasetAnalyses(
             @AuthenticationPrincipal String userId,

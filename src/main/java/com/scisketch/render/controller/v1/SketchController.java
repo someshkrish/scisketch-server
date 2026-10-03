@@ -1,5 +1,6 @@
 package com.scisketch.render.controller.v1;
 
+import com.scisketch.render.security.apitoken.TokenScope;
 import com.scisketch.render.access.AccessControlService;
 import com.scisketch.render.access.AccessLevel;
 import com.scisketch.render.access.ResourceType;
@@ -117,6 +118,7 @@ public class SketchController {
         this.bucket = bucket;
     }
 
+    @TokenScope("sketch:read")
     @GetMapping("/list")
     public ResponseEntity<?> listSketches(
             @AuthenticationPrincipal String userId,
@@ -387,6 +389,7 @@ public class SketchController {
         }
     }
 
+    @TokenScope("sketch:read")
     @GetMapping("/{id}/scenegraph")
     public ResponseEntity<?> getSceneGraph(
             @AuthenticationPrincipal String userId,
@@ -569,6 +572,7 @@ public class SketchController {
         }
     }
 
+    @TokenScope("sketch:read")
     @GetMapping("/{id}/meta")
     public ResponseEntity<?> getSketchMeta(
             @AuthenticationPrincipal String userId,
@@ -607,6 +611,7 @@ public class SketchController {
     /** Backs the "Shared files" sidebar view -- sketches shared with the caller
      * directly, via an org, or inherited from a shared folder, excluding anything
      * they own themselves. See AccessControlService.listSharedWithMe. */
+    @TokenScope("sketch:read")
     @GetMapping("/shared-with-me")
     public ResponseEntity<?> listSharedWithMe(
             @AuthenticationPrincipal String userId,
@@ -646,6 +651,7 @@ public class SketchController {
     /** Single-sketch fetch, access-checked (not owner-only) -- used by the share-link
      * redirect page to learn a resolved sketch's {@code type} (it decides which editor
      * route to land on) without needing the owner-gated list/meta endpoints. */
+    @TokenScope("sketch:read")
     @GetMapping("/{id}")
     public ResponseEntity<?> getSketch(@AuthenticationPrincipal String userId, @PathVariable String id) {
         try {

@@ -1,5 +1,6 @@
 package com.scisketch.render.controller.v1;
 
+import com.scisketch.render.security.apitoken.TokenScope;
 import com.scisketch.render.access.AccessControlService;
 import com.scisketch.render.access.AccessLevel;
 import com.scisketch.render.access.ResourceType;
@@ -63,6 +64,7 @@ public class GraphController {
         this.bucket = bucket;
     }
 
+    @TokenScope("graph:read")
     @GetMapping
     public ResponseEntity<?> listGraphs(
             @AuthenticationPrincipal String userId,
@@ -114,6 +116,7 @@ public class GraphController {
         }
     }
 
+    @TokenScope("graph:read")
     @GetMapping("/{id}/edit-context")
     public ResponseEntity<?> getEditContext(
             @AuthenticationPrincipal String userId,

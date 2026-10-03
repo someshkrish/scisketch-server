@@ -42,6 +42,7 @@ public class AuthService {
     private final RevokedTokenService revokedTokenService;
     private final UserSessionStateRepository userSessionStateRepository;
     private final FileService fileService;
+    private final ApiTokenService apiTokenService;
 
     @Value("${s3.bucket:protein-assets}")
     private String bucket;
@@ -58,7 +59,8 @@ public class AuthService {
             OrganizationRepository organizationRepository,
             RevokedTokenService revokedTokenService,
             UserSessionStateRepository userSessionStateRepository,
-            FileService fileService) {
+            FileService fileService,
+            ApiTokenService apiTokenService) {
         this.usersRepository = usersRepository;
         this.passwordRepository = passwordRepository;
         this.userIdentityRepository = userIdentityRepository;
@@ -70,6 +72,7 @@ public class AuthService {
         this.organizationRepository = organizationRepository;
         this.revokedTokenService = revokedTokenService;
         this.userSessionStateRepository = userSessionStateRepository;
+        this.apiTokenService = apiTokenService;
         this.fileService = fileService;
     }
 
@@ -268,6 +271,9 @@ public class AuthService {
             state.setSessionVersion(state.getSessionVersion() + 1);
             userSessionStateRepository.save(state);
         });
+        // Personal access tokens (MCP) die with the credentials they were issued under. Plain
+        // logout deliberately does NOT do this -- see MCP_INTEGRATION_PLAN.md §4.3.
+        apiTokenService.revokeAllForUser(userId);
 
         return issueSession(user);
     }

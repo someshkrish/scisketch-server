@@ -64,4 +64,16 @@ class CsrfHeaderFilterTest {
 
         assertNotNull(chain.getRequest(), "login must work as a top-level cross-site navigation");
     }
+
+    @Test
+    void skipsRequestsAuthenticatedByAnApiToken() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/sketch/v1/create");
+        request.setAttribute(ApiTokenAuthFilter.AUTH_KIND_ATTR, ApiTokenAuthFilter.AUTH_KIND_API_TOKEN);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+
+        filter.doFilter(request, response, chain);
+
+        assertNotNull(chain.getRequest(), "a bearer-token request cannot be forged cross-site, so CSRF does not apply");
+    }
 }

@@ -57,6 +57,10 @@ public class SecurityFilter extends OncePerRequestFilter {
     protected boolean shouldNotFilter(@NonNull HttpServletRequest request) throws ServletException {
         String path = request.getRequestURI();
         LOGGER.info("Request Path: " + path);
+        // Already authenticated by ApiTokenAuthFilter (Bearer API token) -- no cookie to look for.
+        if (ApiTokenAuthFilter.AUTH_KIND_API_TOKEN.equals(request.getAttribute(ApiTokenAuthFilter.AUTH_KIND_ATTR))) {
+            return true;
+        }
         return guestAccessResolver.resolve(request) == AccessMode.PUBLIC;
     }
 

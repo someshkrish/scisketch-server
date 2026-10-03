@@ -36,12 +36,14 @@ class AuthServiceTest {
     private UserIdentityRepository userIdentityRepository;
     private JwtCookieService jwtCookieService;
     private OrganizationService organizationService;
+    private PasswordRepository passwordRepository;
+    private ApiTokenService apiTokenService;
     private AuthService authService;
 
     @BeforeEach
     void setUp() {
         usersRepository = mock(UsersRepository.class);
-        PasswordRepository passwordRepository = mock(PasswordRepository.class);
+        passwordRepository = mock(PasswordRepository.class);
         userIdentityRepository = mock(UserIdentityRepository.class);
         PasswordEncoder passwordEncoder = mock(PasswordEncoder.class);
         jwtCookieService = mock(JwtCookieService.class);
@@ -52,6 +54,7 @@ class AuthServiceTest {
         RevokedTokenService revokedTokenService = mock(RevokedTokenService.class);
         UserSessionStateRepository userSessionStateRepository = mock(UserSessionStateRepository.class);
         FileService fileService = mock(FileService.class);
+        apiTokenService = mock(ApiTokenService.class);
 
         when(usersRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(userIdentityRepository.findByUserOrderByCreatedAtAsc(any())).thenReturn(List.of());
@@ -61,7 +64,7 @@ class AuthServiceTest {
         authService = new AuthService(usersRepository, passwordRepository, userIdentityRepository,
                 passwordEncoder, jwtCookieService, organizationService, orgStaffRepository,
                 orgMembershipRepository, organizationRepository, revokedTokenService, userSessionStateRepository,
-                fileService);
+                fileService, apiTokenService);
     }
 
     @Test
@@ -105,5 +108,19 @@ class AuthServiceTest {
         authService.providerLogin("ada@example.com", "Ada", "provider-123", "GOOGLE", null);
 
         verify(organizationService, never()).createHomeOrgFor(any());
+    }
+
+    @Test
+    void changingThePasswordRevokesEveryApiToken() {
+        Users user = new Users();
+        user.setId("u1");
+        user.setEmail("ada@example.com");
+        user.setDisplayName("Ada");
+        when(usersRepository.findById("u1")).thenReturn(Optional.of(user));
+        when(passwordRepository.findById("u1")).thenReturn(Optional.empty()); // "set a password" path
+
+        authService.setOrChangePassword("u1", null, "Tr0ub4dor&Zeta9");
+
+        verify(apiTokenService).revokeAllForUser("u1");
     }
 }

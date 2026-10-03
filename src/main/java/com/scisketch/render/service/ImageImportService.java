@@ -236,6 +236,46 @@ public class ImageImportService {
         return store(user, graph.getName(), dpi, dpi, false, png);
     }
 
+    /**
+     * Copies a graph's SAVED preview picture (the image the graph editor stored) into a new upload for the importer, for graphs
+     * that cannot be re-drawn at a chosen resolution. Same checks as {@link #importGraph}: EDIT on the target, VIEW on the graph's sketch.
+     */
+    public ImportedImage importSavedGraphImage(Users user, String targetSketchId, String graphId) {
+        String userId = user.getId();
+        rateLimiter.check(userId);
+        accessControlService.requireAccess(ResourceType.SKETCH, targetSketchId, userId, AccessLevel.EDIT);
+        Graph graph = graphRepository.findById(graphId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Graph not found"));
+        String projectId = graph.getDataset() != null ? graph.getDataset().getProjectId() : null;
+        if (projectId == null || projectId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Graph not found");
+        }
+        accessControlService.requireAccess(ResourceType.SKETCH, projectId, userId, AccessLevel.VIEW);
+        FileAsset saved = graph.getImageFile();
+        if (saved == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "This graph has no saved image");
+        }
+        double mb = saved.getSizeMb() == null ? 1 : saved.getSizeMb();
+        storageQuotaService.requireRoom(entitlementService.resolve(user, currentOrgResolver.resolve(userId)),
+                currentOrgResolver.resolve(userId), mb);
+        byte[] bytes;
+        try (InputStream in = fileService.download(saved.getId())) {
+            bytes = in.readNBytes((int) MAX_PNG_BYTES + 1);
+        } catch (Exception e) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Could not read the graph's image");
+        }
+        if (bytes.length > MAX_PNG_BYTES) {
+            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "The graph's image is too large");
+        }
+        String contentType = saved.getContentType() == null || saved.getContentType().isBlank() ? "image/png" : saved.getContentType();
+        String ext = contentType.contains("jpeg") ? ".jpg" : contentType.contains("webp") ? ".webp" : ".png";
+        String name = safeFileName(graph.getName()) + ext;
+        FileAsset file = fileService.upload(bucket, "uploads/" + userId + "/" + UUID.randomUUID() + "_" + name, bytes, contentType, user, FileCategory.UPLOAD);
+        int[] size = pngSize(bytes);
+        return new ImportedImage(file.getId(), "/api/s3/download/" + file.getId(), size[0], size[1], 0, 0, false,
+                bytes.length / (1024.0 * 1024.0), name);
+    }
+
     // ---- helpers -----------------------------------------------------------------------
 
     private int clampDpi(Users user, int requestedDpi) {

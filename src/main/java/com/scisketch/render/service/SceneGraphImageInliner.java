@@ -18,7 +18,7 @@ import java.util.regex.Pattern;
  * needs a signed-in user). Used by {@link ExportService} (exports) and by the image-import flow
  * (rendering one slide at a chosen resolution).
  *
- * <p>An uploaded image's node stores a short {@code /s3/download/{fileId}} reference (keeps
+ * <p>An uploaded image's node (an illustration {@code image}, or a poster {@code imageContainer} frame) stores a short {@code /s3/download/{fileId}} reference (keeps
  * autosaves small). It matches both the {@code /api/s3/download/{id}} form the client stores and
  * the bare {@code /s3/download/{id}} form, so it does not depend on the client's proxy prefix.</p>
  *
@@ -54,7 +54,9 @@ public class SceneGraphImageInliner {
     private void inline(Object node, Map<String, String> dataUrlCache, String userId) {
         if (node instanceof Map) {
             Map<String, Object> map = (Map<String, Object>) node;
-            if ("image".equals(map.get("type")) && map.get("properties") instanceof Map) {
+            // Illustration pictures are type "image"; a poster's image frame is a "group" with subType "imageContainer"
+            // that carries the same properties.url, so both need resolving or the poster renders with empty frames.
+            if (("image".equals(map.get("type")) || "imageContainer".equals(map.get("subType"))) && map.get("properties") instanceof Map) {
                 Map<String, Object> properties = (Map<String, Object>) map.get("properties");
                 Object urlObj = properties.get("url");
                 if (urlObj instanceof String) {
@@ -65,6 +67,14 @@ public class SceneGraphImageInliner {
                             properties.put("url", dataUrl);
                         }
                     }
+                }
+            }
+            // a poster's canvas background image sits on the document itself, not on a node
+            if (map.get("backgroundImage") instanceof String bg) {
+                String fileId = extractUploadFileId(bg);
+                if (fileId != null) {
+                    String dataUrl = dataUrlCache.computeIfAbsent(fileId, id -> resolveUploadDataUrl(id, userId));
+                    if (dataUrl != null) map.put("backgroundImage", dataUrl);
                 }
             }
             for (Object value : map.values()) {

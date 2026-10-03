@@ -1,5 +1,6 @@
 package com.scisketch.render.controller.v1;
 
+import com.scisketch.render.security.apitoken.TokenScope;
 import com.scisketch.render.filter.access.GuestAccessible;
 import com.scisketch.render.filter.access.PublicEndpoint;
 import com.scisketch.render.service.AuthService;
@@ -92,6 +93,7 @@ public class AuthController {
         return ResponseEntity.ok(Map.of("status", "OK"));
     }
 
+    @TokenScope("profile:read")
     @GetMapping("/me")
     public ResponseEntity<?> me(@AuthenticationPrincipal String userId) {
         try {

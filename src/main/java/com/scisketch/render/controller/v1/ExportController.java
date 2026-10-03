@@ -1,5 +1,6 @@
 package com.scisketch.render.controller.v1;
 
+import com.scisketch.render.security.apitoken.TokenScope;
 import com.scisketch.render.modal.ExportJob;
 import com.scisketch.render.modal.Sketch;
 import com.scisketch.render.modal.Users;
@@ -93,6 +94,7 @@ public class ExportController {
         }
     }
 
+    @TokenScope("export:create")
     @GetMapping("/exports/{jobId}")
     public ResponseEntity<?> getExportJobStatus(
             @AuthenticationPrincipal String userId,
