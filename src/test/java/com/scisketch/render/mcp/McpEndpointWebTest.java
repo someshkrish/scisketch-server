@@ -331,6 +331,12 @@ class McpEndpointWebTest {
         return text(r);
     }
 
+    private Map<String, JsonNode> toolsByName(String secret) throws Exception {
+        Map<String, JsonNode> byName = new java.util.HashMap<>();
+        rpc(secret, "tools/list", "{}").at("/result/tools").forEach(t -> byName.put(t.get("name").asText(), t));
+        return byName;
+    }
+
     private List<String> toolNames(String secret) throws Exception {
         List<String> names = new ArrayList<>();
         rpc(secret, "tools/list", "{}").at("/result/tools").forEach(t -> names.add(t.get("name").asText()));
@@ -460,6 +466,26 @@ class McpEndpointWebTest {
         JsonNode slide = okTool(secret, "add_slide", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev2) + ",\"title\":\"Results\"}");
         assertThat(slide.get("slideId").asText()).startsWith("slide-");
         assertThat(okTool(secret, "get_sketch_outline", "{\"sketchId\":" + q(sketchId) + "}").at("/outline/slideCount").asInt()).isEqualTo(2);
+    }
+
+    @Test
+    void theFirstAddSlideOnANewIllustrationMakesItsFirstSlideNotASecondOne() throws Exception {
+        String secret = createToken("[\"sketch:read\",\"sketch:write\"]");
+        String sketchId = newIllustration(secret, "Fresh");
+        assertThat(okTool(secret, "get_sketch_outline", "{\"sketchId\":" + q(sketchId) + "}").at("/outline/slideCount").asInt()).isZero();
+
+        String rev = revisionOf(secret, sketchId);
+        JsonNode first = okTool(secret, "add_slide", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev) + ",\"title\":\"Workflow\"}");
+        JsonNode outline = okTool(secret, "get_sketch_outline", "{\"sketchId\":" + q(sketchId) + "}");
+        assertThat(outline.at("/outline/slideCount").asInt()).isEqualTo(1);       // no hidden blank Slide 1 in front of it
+
+        rev = revisionOf(secret, sketchId);
+        okTool(secret, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev) + ",\"slideId\":" + q(first.get("slideId").asText())
+                + ",\"shapes\":[{\"kind\":\"rect\",\"x\":0,\"y\":0,\"width\":10,\"height\":10}]}");
+        JsonNode saved = savedDocument(sketchId);
+        assertThat(saved.path("layers").size()).isEqualTo(1);
+        assertThat(saved.at("/layers/0/title").asText()).isEqualTo("Workflow");
+        assertThat(saved.at("/layers/0/id").asText()).isEqualTo(first.get("slideId").asText());
     }
 
     @Test
@@ -889,6 +915,179 @@ class McpEndpointWebTest {
         assertThat(sent.at("/data/1/name").asText()).isEqualTo("B");
         assertThat(sent.get("x_label").asText()).isEqualTo("Time");
         assertThat(sent.at("/style/legendPosition").asText()).isEqualTo("best");
+    }
+
+    @Test
+    void aHorizontalBarGraphIsCreatedAndDrawnThroughTheBarhRoute() throws Exception {
+        byte[] png = tinyPng();
+        when(platform.renderChart(anyString(), org.mockito.ArgumentMatchers.anyMap(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(png);
+        datasetWithRows(id("ds"), id("mine"), id("u1"),
+                "[{\"Metric\":\"MSE\",\"Mean DRF\":\"0.32\"},{\"Metric\":\"Pearson delta\",\"Mean DRF\":\"0.15\"},{\"Metric\":\"Rank\",\"Mean DRF\":\"0.29\"}]",
+                "Metric", "category", "Mean DRF", "number");
+        String secret = createToken("[\"graph:read\",\"graph:write\",\"dataset:read\"]");
+        String base = "{\"datasetId\":" + q(id("ds")) + ",\"name\":\"Ranked metrics\",\"chartType\":\"barh\"";
+
+        // same columns as a column chart, and refused without them
+        assertThat(errTool(secret, "create_graph", base + "}")).contains("xAxis").contains("yAxes");
+        assertThat(toolsByName(secret).get("create_graph").at("/inputSchema/properties/chartType/enum").toString()).contains("barh");
+        String graphId = okTool(secret, "create_graph", base + ",\"xAxis\":\"Metric\",\"yAxes\":[\"Mean DRF\"]}").get("id").asText();
+        assertThat(jdbc.queryForObject("SELECT type FROM graphs WHERE id = ?", String.class, graphId)).isEqualTo("barh");
+
+        JsonNode r = callTool(secret, "render_graph", "{\"graphId\":" + q(graphId) + "}");
+        assertThat(r.at("/result/isError").asBoolean()).isFalse();
+        assertThat(r.at("/result/content/1/text").asText()).contains("barh").contains("3 data rows");
+        org.mockito.ArgumentCaptor<java.util.Map<String, Object>> body = org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+        org.mockito.Mockito.verify(platform, org.mockito.Mockito.atLeastOnce()).renderChart(org.mockito.ArgumentMatchers.eq("barh"), body.capture(), org.mockito.ArgumentMatchers.anyInt());
+        JsonNode sent = JSON.valueToTree(body.getValue());
+        // the request shape every bar-style chart shares: x_label = the category column, y_label = the value column, one point per row in row order
+        assertThat(sent.at("/data/0/label").asText()).isEqualTo("MSE");
+        assertThat(sent.at("/data/1/value").asDouble()).isEqualTo(0.15);
+        assertThat(sent.get("x_label").asText()).isEqualTo("Metric");
+        assertThat(sent.get("y_label").asText()).isEqualTo("Mean DRF");
+    }
+
+    @Test
+    void aGraphsLookCanBeSetAtCreationAndChangedWithoutLosingTheRest() throws Exception {
+        when(platform.renderChart(anyString(), org.mockito.ArgumentMatchers.anyMap(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(tinyPng());
+        datasetWithRows(id("ds"), id("mine"), id("u1"),
+                "[{\"Metric\":\"MSE\",\"Score\":\"0.32\"},{\"Metric\":\"Rank\",\"Score\":\"0.29\"}]", "Metric", "category", "Score", "number");
+        String secret = createToken("[\"graph:read\",\"graph:write\",\"dataset:read\"]");
+        String base = "{\"datasetId\":" + q(id("ds")) + ",\"name\":\"Look\",\"chartType\":\"column\",\"xAxis\":\"Metric\",\"yAxes\":[\"Score\"]";
+
+        // refused: outside the editor's slider ranges, unknown palette, bad colour
+        assertThat(errTool(secret, "create_graph", base + ",\"tickFontSize\":30}")).contains("tickFontSize");
+        assertThat(errTool(secret, "create_graph", base + ",\"titleFontSize\":3}")).contains("titleFontSize");
+        errTool(secret, "create_graph", base + ",\"palette\":\"neon\"}");
+        errTool(secret, "create_graph", base + ",\"barColor\":\"blue\"}");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM graphs WHERE dataset_id = ?", Integer.class, id("ds"))).isZero();
+
+        String graphId = okTool(secret, "create_graph", base + ",\"title\":\"Mean score\",\"xLabel\":\"Metric\",\"yLabel\":\"Score (0-1)\","
+                + "\"titleFontSize\":22,\"axisFontSize\":18,\"tickFontSize\":16,\"barColor\":\"#1A3A8F\",\"fontFamily\":\"Roboto\"}").get("id").asText();
+        assertThat(jdbc.queryForObject("SELECT tick_font_size FROM graph_style_overrides WHERE graph_id = ?", Integer.class, graphId)).isEqualTo(16);
+
+        java.util.function.Supplier<JsonNode> sent = () -> {
+            try {
+                callTool(secret, "render_graph", "{\"graphId\":" + q(graphId) + "}");
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+            org.mockito.ArgumentCaptor<java.util.Map<String, Object>> body = org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+            org.mockito.Mockito.verify(platform, org.mockito.Mockito.atLeastOnce()).renderChart(anyString(), body.capture(), org.mockito.ArgumentMatchers.anyInt());
+            return JSON.valueToTree(body.getAllValues().get(body.getAllValues().size() - 1));
+        };
+        JsonNode first = sent.get();
+        assertThat(first.get("title").asText()).isEqualTo("Mean score");
+        assertThat(first.get("y_label").asText()).isEqualTo("Score (0-1)");
+        assertThat(first.at("/style/title_fontsize").asInt()).isEqualTo(22);
+        assertThat(first.at("/style/axis_fontsize").asInt()).isEqualTo(18);
+        assertThat(first.at("/style/tick_fontsize").asInt()).isEqualTo(16);
+        assertThat(first.at("/style/colors").toString()).isEqualTo("[\"#1A3A8F\"]");
+        assertThat(first.at("/style/font_family").asText()).isEqualTo("Roboto");
+        errTool(secret, "update_graph", "{\"graphId\":" + q(graphId) + ",\"fontFamily\":\"Comic Sans\"}");
+
+        // changing one thing keeps the rest (the controller itself would blank every style field it was not sent)
+        JsonNode changed = okTool(secret, "update_graph", "{\"graphId\":" + q(graphId) + ",\"titleFontSize\":20}");
+        assertThat(changed.get("styleChanged").asBoolean()).isTrue();
+        JsonNode second = sent.get();
+        assertThat(second.at("/style/title_fontsize").asInt()).isEqualTo(20);
+        assertThat(second.at("/style/tick_fontsize").asInt()).isEqualTo(16);
+        assertThat(second.get("title").asText()).isEqualTo("Mean score");
+        assertThat(second.at("/style/font_family").asText()).isEqualTo("Roboto");
+        assertThat(second.at("/style/colors").toString()).isEqualTo("[\"#1A3A8F\"]");
+
+        // a palette sets the editor's five colours and remembers the palette id; a rename alone touches no style
+        okTool(secret, "update_graph", "{\"graphId\":" + q(graphId) + ",\"palette\":\"ocean\"}");
+        assertThat(jdbc.queryForObject("SELECT selected_palette FROM graph_style_overrides WHERE graph_id = ?", String.class, graphId)).isEqualTo("ocean");
+        JsonNode third = sent.get();
+        assertThat(third.at("/style/colors").size()).isEqualTo(5);
+        assertThat(third.at("/style/colors/0").asText()).isEqualTo("#2563EB");
+        assertThat(third.at("/style/tick_fontsize").asInt()).isEqualTo(16);
+        assertThat(okTool(secret, "update_graph", "{\"graphId\":" + q(graphId) + ",\"name\":\"Renamed\"}").has("styleChanged")).isFalse();
+        assertThat(sent.get().at("/style/tick_fontsize").asInt()).isEqualTo(16);
+    }
+
+    @Test
+    void everyGraphEditorStyleSettingCanBeSetAtCreationChangedLaterAndReachesTheChart() throws Exception {
+        when(platform.renderChart(anyString(), org.mockito.ArgumentMatchers.anyMap(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(tinyPng());
+        datasetWithRows(id("ds"), id("mine"), id("u1"),
+                "[{\"Metric\":\"MSE\",\"Score\":\"0.32\"},{\"Metric\":\"Rank\",\"Score\":\"0.29\"}]", "Metric", "category", "Score", "number");
+        String secret = createToken("[\"graph:read\",\"graph:write\",\"dataset:read\"]");
+        assertThat(toolNames(secret)).contains("get_graph_guide");
+        assertThat(toolNames(createToken("[\"sketch:read\"]"))).doesNotContain("get_graph_guide");
+
+        // the guide: whole, or one section
+        JsonNode guide = okTool(secret, "get_graph_guide", "{}");
+        assertThat(guide.get("text").asText()).contains("Edit Graph Style", "legendPosition", "mono_blue");
+        assertThat(okTool(secret, "get_graph_guide", "{\"section\":\"charts\"}").get("text").asText()).startsWith("## 2.").doesNotContain("## 3.");
+        errTool(secret, "get_graph_guide", "{\"section\":\"nope\"}");
+
+        // every argument has an allowed-values / range check
+        String base = "{\"datasetId\":" + q(id("ds")) + ",\"name\":\"All settings\",\"chartType\":\"column\",\"xAxis\":\"Metric\",\"yAxes\":[\"Score\"]";
+        assertThat(errTool(secret, "create_graph", base + ",\"bgColor\":\"red\"}")).contains("bgColor");
+        assertThat(errTool(secret, "create_graph", base + ",\"colors\":[\"#112233\",\"blue\"]}")).contains("hex");
+        errTool(secret, "create_graph", base + ",\"legendPosition\":\"middle\"}");
+        errTool(secret, "create_graph", base + ",\"grid\":\"dotted\"}");
+        errTool(secret, "create_graph", base + ",\"fontStyle\":\"bold\"}");
+        errTool(secret, "create_graph", base + ",\"axisFontWeight\":\"heavy\"}");
+        errTool(secret, "create_graph", base + ",\"colors\":[]}");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM graphs WHERE dataset_id = ?", Integer.class, id("ds"))).isZero();
+
+        String graphId = okTool(secret, "create_graph", base + ",\"title\":\"T\",\"xLabel\":\"X\",\"yLabel\":\"Y\",\"categoryLabel\":\"Cat\",\"valueLabel\":\"Val\","
+                + "\"fontFamily\":\"Roboto\",\"fontStyle\":\"italic\",\"textColor\":\"#102030\",\"titleFontSize\":20,\"titleFontWeight\":\"normal\","
+                + "\"axisFontSize\":16,\"axisFontWeight\":\"bold\",\"tickFontSize\":14,\"colors\":[\"#112233\",\"#445566\",\"#778899\"],"
+                + "\"legendPosition\":\"outside_center_right\",\"bgColor\":\"#FFFFFF\",\"grid\":\"hide\",\"gridColor\":\"#EEEEEE\"}").get("id").asText();
+        var row = jdbc.queryForMap("SELECT * FROM graph_style_overrides WHERE graph_id = ?", graphId);
+        assertThat(row.get("category_label")).isEqualTo("Cat");
+        assertThat(row.get("value_label")).isEqualTo("Val");
+        assertThat(row.get("font_style")).isEqualTo("italic");
+        assertThat(row.get("text_color")).isEqualTo("#102030");
+        assertThat(row.get("title_font_weight")).isEqualTo("normal");
+        assertThat(row.get("axis_font_weight")).isEqualTo("bold");
+        assertThat(row.get("legend_position")).isEqualTo("outside_center_right");
+        assertThat(row.get("bg_color")).isEqualTo("#FFFFFF");
+        assertThat(row.get("grid_color")).isEqualTo("#EEEEEE");
+        assertThat(row.get("show_grid")).isEqualTo(false);
+        assertThat(row.get("colors").toString()).isEqualTo("[\"#112233\",\"#445566\",\"#778899\"]");
+
+        java.util.function.Supplier<JsonNode> sent = () -> {
+            try {
+                callTool(secret, "render_graph", "{\"graphId\":" + q(graphId) + "}");
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+            org.mockito.ArgumentCaptor<java.util.Map<String, Object>> body = org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+            org.mockito.Mockito.verify(platform, org.mockito.Mockito.atLeastOnce()).renderChart(anyString(), body.capture(), org.mockito.ArgumentMatchers.anyInt());
+            return JSON.valueToTree(body.getAllValues().get(body.getAllValues().size() - 1));
+        };
+        JsonNode first = sent.get();
+        assertThat(first.at("/style/font_family").asText()).isEqualTo("Roboto");
+        assertThat(first.at("/style/font_style").asText()).isEqualTo("italic");
+        assertThat(first.at("/style/text_color").asText()).isEqualTo("#102030");
+        assertThat(first.at("/style/title_fontsize").asInt()).isEqualTo(20);
+        assertThat(first.at("/style/title_fontweight").asText()).isEqualTo("normal");
+        assertThat(first.at("/style/axis_fontweight").asText()).isEqualTo("bold");
+        assertThat(first.at("/style/legendPosition").asText()).isEqualTo("outside_center_right");
+        assertThat(first.at("/style/bg_color").asText()).isEqualTo("#FFFFFF");
+        assertThat(first.at("/style/show_grid").asBoolean()).isFalse();
+        assertThat(first.at("/style/grid_color").asText()).isEqualTo("#EEEEEE");
+        assertThat(first.at("/style/colors").size()).isEqualTo(3);
+
+        // change a few, everything else stays; transparent background and the grid back on
+        okTool(secret, "update_graph", "{\"graphId\":" + q(graphId) + ",\"bgColor\":\"transparent\",\"grid\":\"show\",\"legendPosition\":\"none\",\"fontStyle\":\"normal\"}");
+        JsonNode second = sent.get();
+        assertThat(second.at("/style/bg_color").asText()).isEqualTo("transparent");
+        assertThat(second.at("/style/show_grid").asBoolean()).isTrue();
+        assertThat(second.at("/style/legendPosition").asText()).isEqualTo("none");
+        assertThat(second.at("/style/font_style").asText()).isEqualTo("normal");
+        assertThat(second.at("/style/text_color").asText()).isEqualTo("#102030");
+        assertThat(second.at("/style/axis_fontweight").asText()).isEqualTo("bold");
+        assertThat(second.at("/style/colors").size()).isEqualTo(3);
+
+        // colour precedence: barColor over colors over palette
+        okTool(secret, "update_graph", "{\"graphId\":" + q(graphId) + ",\"palette\":\"mono_green\"}");
+        assertThat(sent.get().at("/style/colors/0").asText()).isEqualTo("#1B5A3A");
+        okTool(secret, "update_graph", "{\"graphId\":" + q(graphId) + ",\"colors\":[\"#ABCDEF\",\"#123456\"],\"barColor\":\"#FF0000\"}");
+        assertThat(sent.get().at("/style/colors").toString()).isEqualTo("[\"#FF0000\"]");
     }
 
     @Test
@@ -1379,6 +1578,8 @@ class McpEndpointWebTest {
         String secret = picturesToken();
         String sketchId = newIllustration(secret, "With picture");
         String rev = revisionOf(secret, sketchId);
+        okTool(secret, "add_slide", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev) + "}");   // the first slide
+        rev = revisionOf(secret, sketchId);
         okTool(secret, "add_slide", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev) + "}");   // two slides now
 
         rev = revisionOf(secret, sketchId);

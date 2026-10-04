@@ -54,6 +54,7 @@ A native claude.ai "connector" needs OAuth (not built; see `MCP_INTEGRATION_PLAN
 | `search_templates` | `library:read` | community template gallery |
 | `get_export_status` | `export:create` | job status (never the download link) |
 | `list_uploads` | `library:read` | the user's own uploaded images (fileId, name, type, size), newest first |
+| `get_graph_guide` | `graph:read` | the graph-building playbook (questions to ask, chart-type choice and required columns, every setting of the editor's Edit Graph Style panel with its argument, design rules for paper / slide / poster, build procedure, limits). Whole or one `section`; served from `src/main/resources/mcp/graph-guide.md` |
 | `get_poster_guide` | `sketch:read` | the poster-building playbook (question round, design rules, layout behaviour, every setting, canvas presets, build procedure, checklist). Whole or one `section`; our own static text, served from `src/main/resources/mcp/poster-guide.md` |
 | `get_poster_settings` | `sketch:read` | a poster's canvas (px / in / cm, matching preset), colour, background-image flag, theme, spacing, section count, and the size presets `set_poster_canvas` accepts |
 
@@ -84,7 +85,7 @@ A native claude.ai "connector" needs OAuth (not built; see `MCP_INTEGRATION_PLAN
 | `add_poster_section`, `add_poster_text` | `sketch:write` | poster title banner / sections (band at an edge, or split an existing section) and text blocks inside them |
 | `add_image`, `add_poster_image` | `sketch:write` | a picture on an illustration slide / in a poster section (heavy bucket): one of the user's uploads, another illustration's slide, or a graph. `add_poster_image` with `replaceNodeId` swaps the picture in an existing frame (keeps fit, zoom, offset) |
 | `create_dataset` | `dataset:write` | a dataset from pasted CSV (comma/semicolon/tab), up to 5000 rows x 50 columns, formula cells defanged |
-| `create_graph`, `update_graph` | `graph:write` | create a graph on a dataset / change name, type, column mapping, filters |
+| `create_graph`, `update_graph` | `graph:write` | create a graph on a dataset / change name, type, column mapping, filters, and **every setting of the editor's Edit Graph Style panel**: Text & Labels (`title`, `xLabel`, `yLabel`, `categoryLabel`, `valueLabel`), Fonts Style (`fontFamily`, `fontStyle`, `textColor`, `titleFontSize` 8-24, `titleFontWeight`, `axisFontSize` 7-20, `axisFontWeight`, `tickFontSize` 6-18), Color Palette (`palette` of 16 incl. six mono themes, `colors` own hex colours, `barColor` one colour for every bar), Legend (`legendPosition`, 19 placements), Background & Grid (`bgColor`, `grid`, `gridColor`). An update merges with the graph's current style instead of replacing it |
 | `save_graph_preview` | `graph:write` | draw a graph and store the picture as its preview image |
 
 **Delete** (separate delete scopes, never in a preset; every `delete_*` also needs `confirmName` = the item's exact current name)
@@ -100,13 +101,13 @@ A native claude.ai "connector" needs OAuth (not built; see `MCP_INTEGRATION_PLAN
 Deliberately **not** available: sharing, share links, publishing, uploading files/workbooks (use the web UI; pictures already uploaded can be placed), and anything
 account-, password-, token-, organisation- or cloud-related. (These stay hard-denied or unexposed; see `MCP_INTEGRATION_PLAN.md` §3.5.)
 
-### The poster guide (`get_poster_guide`)
+### The agent guides (`get_poster_guide`, `get_graph_guide`)
 
-The guide is one markdown file, `src/main/resources/mcp/poster-guide.md` (also linked as `docs/poster-agent/poster-agent-prompt.md`), split on its `## <n>. Title`
+Each guide is one markdown file, `src/main/resources/mcp/poster-guide.md` (also linked as `docs/poster-agent/poster-agent-prompt.md`) and `graph-guide.md`, loaded by `GuideDocument` and split on its `## <n>. Title`
 headings into `role, brief, design, tools, build, diagrams, workarounds, checklist, messages`. Edit that file and redeploy: every connected client gets the new
 text on its next call, nothing to reinstall. The model is pointed to it from three always-visible places because MCP clients never fetch guidance on their own:
 the server `instructions`, the tool's own description ("READ THIS FIRST"), and the `next` field of a `create_sketch` result for a poster.
-`PosterGuideMcpToolsTest` fails if the file stops naming a poster tool that exists (keep the guide and the tools in step); startup fails if the file is missing
+`PosterGuideMcpToolsTest` fails if the poster guide stops naming a poster tool that exists, and `GraphGuideMcpToolsTest` fails if the graph guide stops documenting any `create_graph` / `update_graph` style argument, chart type or palette (keep the guide and the tools in step); startup fails if the file is missing
 or too long for one result (60 000 chars). Planned, not built: MCP `prompts`/`resources` and a Claude skill/plugin zip serving the same text.
 
 ### Stale tool lists ("the tool isn't available in this session")
@@ -134,7 +135,7 @@ a new session. The server's instructions tell the model this. (`whoami` itself n
 - **Seeing:** `render_graph` draws via the same chart service as the editor, from a Java port of the client's request builder (`GraphChartRequest`),
   pinned to the JavaScript original by `GraphChartRequestParityTest` (42 fixtures; regenerate with `src/test/resources/graph-parity/generate_expected.mjs` after any client change).
   `render_slide` uses the platform service the web export uses. Both return PNG as MCP image content (capped at 2 MB).
-- **Graphs:** `create_graph`/`update_graph` write the same records the graph editor reads. Column names are checked against the dataset, and each chart type must have the columns the editor needs (box/violin need an `xAxis`; pie/donut need `category`+`value`; heatmap/well_plate need `xAxis`+`yAxes`+`value`), otherwise the tool says what is missing instead of saving a graph the editor cannot finish. Sample data to try them: `sample-data/` at the workspace root.
+- **Graphs:** `create_graph`/`update_graph` write the same records the graph editor reads. Column names are checked against the dataset, and each chart type must have the columns the editor needs (column and barh need `xAxis`+`yAxes`; box/violin need an `xAxis`; pie/donut need `category`+`value`; heatmap/well_plate need `xAxis`+`yAxes`+`value`), otherwise the tool says what is missing instead of saving a graph the editor cannot finish. A one-series `column` / `barh` chart is drawn in one colour unless a multi-colour palette was chosen (`barColor` or the editor's "One colour for all bars" store a palette with a single entry). `barh` (horizontal bar) draws the first dataset row at the top, with the category column on the vertical axis and the value column along the bottom. Sample data to try them: `sample-data/` at the workspace root.
   The graph editor only draws a graph's preview when the user acts in it (Continue, a style change), never just by opening it, so a graph without a stored picture shows "No graph image available". Therefore `create_graph` and `update_graph` draw and store the preview themselves after the change is committed (best effort: the result's `previewImage` says whether it worked); `save_graph_preview` redraws one on demand, e.g. for graphs made before this.
 - Locked objects are never changed; the structural root node is never touched; each slide is capped at 3000 objects, each sketch at 50 slides.
 

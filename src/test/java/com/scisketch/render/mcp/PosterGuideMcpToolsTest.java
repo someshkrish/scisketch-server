@@ -20,7 +20,7 @@ class PosterGuideMcpToolsTest {
 
     @Test
     void sectionsAreSplitOnTheirNumberedHeadings() {
-        Map<String, PosterGuideMcpTools.Section> s = PosterGuideMcpTools.parse("# Title\n\nintro\n\n## 0. Role\nyou are\n\n## 3. Tools and how\nuse\n### 3.1 sub\nmore\n\n## 4b. Diagrams\ndraw\n");
+        Map<String, GuideDocument.Section> s = PosterGuideMcpTools.parse("# Title\n\nintro\n\n## 0. Role\nyou are\n\n## 3. Tools and how\nuse\n### 3.1 sub\nmore\n\n## 4b. Diagrams\ndraw\n");
         assertThat(s.keySet()).containsExactly("role", "tools", "diagrams");
         assertThat(s.get("tools").text()).startsWith("## 3. Tools and how").contains("### 3.1 sub", "more").doesNotContain("draw");
         assertThat(s.get("role").text()).doesNotContain("intro");

@@ -76,10 +76,10 @@ class GraphChartRequestParityTest {
     void theFixturesCoverEveryChartTypeTheGraphCreatorOffers() throws Exception {
         List<String> covered = new ArrayList<>();
         read("cases.json").forEach(c -> covered.add(c.at("/editContext/graph/type").asText()));
-        for (String type : List.of("column", "box", "violin", "mean_point", "mean_line", "scatter", "doseresponse", "line", "pie", "donut", "heatmap", "well_plate")) {
+        for (String type : List.of("column", "barh", "box", "violin", "mean_point", "mean_line", "scatter", "doseresponse", "line", "pie", "donut", "heatmap", "well_plate")) {
             assertTrue(covered.contains(type), "no parity fixture for chart type " + type);
         }
-        assertTrue(GraphMcpTools.CHART_TYPES.length == 12);
+        assertTrue(GraphMcpTools.CHART_TYPES.length == 13);
     }
 
     // ---- JavaScript number semantics used by the port ---------------------------------------------------------

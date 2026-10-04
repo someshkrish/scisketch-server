@@ -111,14 +111,22 @@ public class WriteMcpTools implements McpToolProvider {
                         }),
 
                 McpTool.write("add_slide", "Add a slide to an illustration",
-                        "Append a new, empty slide to an illustration (not posters). " + EDITOR_NOTE,
+                        "Append a new, empty slide to an illustration (not posters). A brand-new illustration has no slides yet, so the first add_slide "
+                                + "creates its first (and only) slide: call it once per slide you need, never to \"make room\" for a slide that already exists. "
+                                + "add_shapes / add_image without a slideId draw on the first slide, creating it when there is none. " + EDITOR_NOTE,
                         "sketch:write", false,
                         List.of(SKETCH_ID, REVISION, ToolArg.string("title", "Slide title (default 'Slide N')", 120)),
                         (userId, a) -> {
                             var r = editor.edit(userId, a.str("sketchId"), a.str("revision"), (doc, poster) -> {
                                 requireIllustration(poster, "Posters have no slides");
-                                SceneOps.bootstrapIllustration(doc);
-                                String title = a.has("title") ? a.str("title") : "Slide " + (doc.path("layers").size() + 1);
+                                boolean first = doc.path("layers").isEmpty();
+                                String title = a.has("title") ? a.str("title") : "Slide " + (first ? 1 : doc.path("layers").size() + 1);
+                                if (first) {
+                                    // no slides yet: this call makes the first one, not a hidden Slide 1 plus a second
+                                    SceneOps.bootstrapIllustration(doc);
+                                    SceneOps.renameSlide(doc, doc.path("layers").path(0).path("id").asText(), title);
+                                    return Map.of("slideId", doc.path("layers").path(0).path("id").asText(), "title", title);
+                                }
                                 return Map.of("slideId", SceneOps.addSlide(doc, title), "title", title);
                             });
                             return withRevision(r);
