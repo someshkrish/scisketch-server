@@ -1,0 +1,19 @@
+[
+ {"name":"square_abs","d":"M 10 10 L 90 10 L 90 90 L 10 90 Z"},
+ {"name":"relative_mix","d":"m10 10 l 20 0 l 0 20 h -20 v -20 z"},
+ {"name":"cubic_smooth","d":"M 0 0 C 10 -20 40 -20 50 0 S 90 20 100 0"},
+ {"name":"cubic_relative","d":"M 5 5 c 10 -20 40 -20 50 0 s 40 20 50 0"},
+ {"name":"quad_smooth","d":"M0 0 Q 25 -30 50 0 T 100 0"},
+ {"name":"arc_half","d":"M 10 80 A 45 45 0 0 0 100 80"},
+ {"name":"arc_rotated_relative","d":"M0 0 a 25 25 -30 0 1 50 -25"},
+ {"name":"circle_two_arcs","d":"M 10 10 a 20 20 0 1 1 40 0 a 20 20 0 1 1 -40 0 Z"},
+ {"name":"arc_compact_flags","d":"M0 0a10 10 0 00 20 10"},
+ {"name":"arc_radius_too_small","d":"M 0 0 A 1 1 0 0 1 100 0"},
+ {"name":"arc_large_sweep","d":"M 0 50 A 50 30 0 1 1 100 50 A 50 30 0 0 1 0 50"},
+ {"name":"compound_hole","d":"M 0 0 L 100 0 L 100 100 L 0 100 Z M 25 25 L 75 25 L 75 75 L 25 75 Z"},
+ {"name":"implicit_repeats","d":"M 0 0 10 10 20 0 L 30 30 40 40"},
+ {"name":"closed_by_return","d":"M 0 0 L 10 0 L 10 10 L 0 0"},
+ {"name":"exponents_and_dots","d":"M 1e1 2.5e0 L -.5 .5e1 L 3.25 -1.5E+1"},
+ {"name":"leaf","d":"M 50 0 C 80 20 90 60 50 100 C 10 60 20 20 50 0 Z"},
+ {"name":"heart","d":"M 50 90 C 10 60 0 30 25 15 C 40 5 50 15 50 25 C 50 15 60 5 75 15 C 100 30 90 60 50 90 Z"}
+]

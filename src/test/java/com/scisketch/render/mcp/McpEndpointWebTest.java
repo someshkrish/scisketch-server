@@ -76,6 +76,8 @@ class McpEndpointWebTest {
     @MockBean S3Service s3Service;
     @MockBean PlatformRenderClient platform;
     @MockBean ThumbnailRenderService thumbnailRenderService;
+    @MockBean com.scisketch.render.service.PdbRcsbClient rcsb;
+    @MockBean com.scisketch.render.service.PdbMetadataService pdbMetadata;
 
     private final Map<String, byte[]> objects = new ConcurrentHashMap<>();
     private String run;
@@ -1471,6 +1473,259 @@ class McpEndpointWebTest {
     }
 
     @Test
+    void thePenToolDrawsEditablePathsFromAnchorsAndSvgStringsAtomically() throws Exception {
+        String secret = createToken("[\"sketch:read\",\"sketch:write\",\"sketch:delete\"]");
+        assertThat(toolNames(createToken("[\"sketch:read\"]"))).doesNotContain("draw_paths");
+        String sketchId = newIllustration(secret, "Pen");
+        String base = "{\"sketchId\":" + q(sketchId) + ",\"revision\":";
+
+        // pen anchors with a curved first segment, closed and filled; plus an open SVG stroke; scaled and moved
+        JsonNode drawn = okTool(secret, "draw_paths", base + q(revisionOf(secret, sketchId)) + ",\"paths\":["
+                + "{\"points\":[{\"x\":0,\"y\":0,\"outX\":20,\"outY\":-30},{\"x\":100,\"y\":0,\"inX\":-20,\"inY\":-30},{\"x\":50,\"y\":80}],"
+                + "\"closed\":\"yes\",\"fill\":\"#88CCAA\",\"stroke\":\"#224433\",\"strokeWidth\":3,\"x\":200,\"y\":100},"
+                + "{\"svgPath\":\"M 0 0 Q 25 -20 50 0 T 100 0\",\"scale\":2,\"x\":50,\"y\":300,\"dash\":6}]}");
+        assertThat(drawn.get("saved").asBoolean()).isTrue();
+        assertThat(drawn.get("created").size()).isEqualTo(2);
+        String closedId = drawn.at("/created/0/id").asText();
+        String openId = drawn.at("/created/1/id").asText();
+        assertThat(drawn.at("/created/0/closed").asBoolean()).isTrue();
+        assertThat(drawn.at("/created/1/closed").asBoolean()).isFalse();
+
+        JsonNode doc = savedDocument(sketchId);
+        String nodePath = "/layers/0/sceneGraph/nodes/";
+        JsonNode closed = doc.at(nodePath + closedId);
+        // exactly what the editor's pen stores: type path, top-left of the anchors as the transform, anchors relative to it
+        assertThat(closed.get("type").asText()).isEqualTo("path");
+        assertThat(closed.at("/transform/x").asDouble()).isEqualTo(200.0);
+        assertThat(closed.at("/transform/y").asDouble()).isEqualTo(100.0);
+        assertThat(closed.at("/properties/segments/0/outX").asDouble()).isEqualTo(20.0);
+        assertThat(closed.at("/properties/segments/1/x").asDouble()).isEqualTo(100.0);
+        assertThat(closed.at("/properties/closed").asBoolean()).isTrue();
+        assertThat(closed.at("/properties/pathData").asText()).isEqualTo("M 0 0 C 20 -30 80 -30 100 0 L 50 80 Z");
+        assertThat(closed.at("/properties/width").asDouble()).isEqualTo(100.0);
+        assertThat(closed.at("/properties/height").asDouble()).isEqualTo(80.0);
+        assertThat(closed.at("/properties/fill").asText()).isEqualTo("#88CCAA");
+        JsonNode open = doc.at(nodePath + openId);
+        assertThat(open.at("/properties/fill").isNull()).as("an open stroke has no fill, as with the pen").isTrue();
+        assertThat(open.at("/transform/x").asDouble()).isEqualTo(50.0);
+        assertThat(open.at("/properties/width").asDouble()).isEqualTo(200.0);                        // 100 scaled by 2
+        assertThat(open.at("/properties/dash").asDouble()).isEqualTo(6.0);
+        assertThat(doc.at("/layers/0/sceneGraph/nodes").size()).isEqualTo(3);                        // root + 2 paths
+        assertThat(doc.at("/layers/0/sceneGraph/nodes/" + doc.at("/layers/0/sceneGraph/root").asText() + "/children").size()).isEqualTo(2);
+
+        // an SVG with a hole becomes two strokes; grouped, they move as one object
+        String rev = drawn.get("revision").asText();
+        JsonNode grouped = okTool(secret, "draw_paths", base + q(rev) + ",\"group\":\"yes\",\"paths\":[{\"svgPath\":\"M 0 0 H 100 V 100 H 0 Z M 25 25 V 75 H 75 V 25 Z\",\"x\":400,\"y\":200,\"fill\":\"#FF000000\"}]}");
+        assertThat(grouped.get("created").size()).isEqualTo(3);                                    // group + 2 strokes
+        assertThat(grouped.at("/created/0/kind").asText()).isEqualTo("group");
+        String groupId = grouped.at("/created/0/id").asText();
+        doc = savedDocument(sketchId);
+        JsonNode group = doc.at(nodePath + groupId);
+        assertThat(group.get("children").size()).isEqualTo(2);
+        assertThat(group.at("/transform/x").asDouble()).isEqualTo(400.0);
+        JsonNode inner = doc.at(nodePath + group.at("/children/1").asText());
+        assertThat(inner.get("parent").asText()).isEqualTo(groupId);
+        assertThat(inner.at("/transform/x").asDouble()).isEqualTo(25.0);                           // relative to the group's origin
+        assertThat(inner.at("/properties/fill").isNull()).as("#RRGGBB00 = no fill").isTrue();
+
+        // drawn paths are ordinary nodes: update_nodes restyles and moves them but refuses the resize that would only change a number
+        rev = grouped.get("revision").asText();
+        JsonNode styled = okTool(secret, "update_nodes", base + q(rev) + ",\"updates\":[{\"nodeId\":" + q(closedId) + ",\"fill\":\"#FFD166\",\"x\":260}]}");
+        assertThat(savedDocument(sketchId).at(nodePath + closedId + "/properties/fill").asText()).isEqualTo("#FFD166");
+        assertThat(errTool(secret, "update_nodes", base + q(styled.get("revision").asText()) + ",\"updates\":[{\"nodeId\":" + q(closedId) + ",\"width\":300}]}"))
+                .contains("draw_paths");
+        assertThat(okTool(secret, "list_nodes", "{\"sketchId\":" + q(sketchId) + ",\"limit\":50}").toString()).contains(closedId).contains("path");
+    }
+
+    @Test
+    void thePenToolRefusesBadStrokesPostersAndStaleRevisionsAndSavesNothing() throws Exception {
+        String secret = createToken("[\"sketch:read\",\"sketch:write\"]");
+        String sketchId = newIllustration(secret, "Pen strict");
+        String rev = revisionOf(secret, sketchId);
+        String base = "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev);
+        String good = "{\"svgPath\":\"M 0 0 L 50 50\"}";
+
+        assertThat(errTool(secret, "draw_paths", base + ",\"paths\":[" + good + ",{\"points\":[{\"x\":1,\"y\":1}]}]}")).contains("paths[1]").contains("two points");
+        assertThat(errTool(secret, "draw_paths", base + ",\"paths\":[{}]}")).contains("exactly one of");
+        assertThat(errTool(secret, "draw_paths", base + ",\"paths\":[{\"svgPath\":\"M 0 0 L 5 5\",\"points\":[{\"x\":0,\"y\":0},{\"x\":1,\"y\":1}]}]}")).contains("exactly one of");
+        assertThat(errTool(secret, "draw_paths", base + ",\"paths\":[{\"svgPath\":\"L 5 5\"}]}")).contains("start with M");
+        assertThat(errTool(secret, "draw_paths", base + ",\"paths\":[{\"svgPath\":\"M 0 0 Z\"}]}")).contains("draws nothing");
+        errTool(secret, "draw_paths", base + ",\"paths\":[{\"svgPath\":\"M 0 0 L 5 5\",\"strokeWidth\":-1}]}");
+        errTool(secret, "draw_paths", base + ",\"paths\":[{\"svgPath\":\"M 0 0 L 5 5\",\"fill\":\"red\"}]}");
+        errTool(secret, "draw_paths", base + ",\"paths\":[{\"svgPath\":\"M 0 0 L 5 5\",\"scale\":0}]}");
+        errTool(secret, "draw_paths", base + ",\"paths\":[{\"svgPath\":\"M 0 0 L 5 5\",\"scale\":1000,\"x\":20000}]}");   // beyond the limit
+        errTool(secret, "draw_paths", base + ",\"paths\":[]}");
+        assertThat(revisionOf(secret, sketchId)).as("nothing was saved by the failed calls").isEqualTo(rev);
+
+        assertThat(errTool(secret, "draw_paths", "{\"sketchId\":" + q(sketchId) + ",\"revision\":\"stale\",\"paths\":[" + good + "]}")).contains("changed since you read it");
+        String posterId = okTool(secret, "create_sketch", "{\"kind\":\"poster\",\"name\":\"P\"}").get("id").asText();
+        assertThat(errTool(secret, "draw_paths", "{\"sketchId\":" + q(posterId) + ",\"revision\":" + q(revisionOf(secret, posterId)) + ",\"paths\":[" + good + "]}"))
+                .contains("no pen tool");
+        errTool(secret, "draw_paths", "{\"sketchId\":" + q(id("theirs")) + ",\"revision\":" + q(revisionOf(secret, id("mine"))) + ",\"paths\":[" + good + "]}");   // not editable by this user
+    }
+
+    // ---- proteins (PDB) ------------------------------------------------------------------------------------
+
+    private static final String ENTRY_JSON = "{\"rcsb_id\":\"4HHB\",\"struct\":{\"title\":\"HUMAN DEOXYHAEMOGLOBIN\"},\"exptl\":[{\"method\":\"X-RAY DIFFRACTION\"}],"
+            + "\"rcsb_entry_info\":{\"resolution_combined\":[1.74],\"deposited_atom_count\":4779,\"molecular_weight\":64.74},"
+            + "\"rcsb_accession_info\":{\"initial_release_date\":\"1984-07-17T00:00:00Z\"},"
+            + "\"polymer_entities\":[{\"rcsb_polymer_entity\":{\"pdbx_description\":\"Hemoglobin subunit alpha\"},\"entity_poly\":{\"rcsb_entity_polymer_type\":\"Protein\",\"rcsb_sample_sequence_length\":141},"
+            + "\"rcsb_entity_source_organism\":[{\"ncbi_scientific_name\":\"Homo sapiens\"}],\"rcsb_polymer_entity_container_identifiers\":{\"auth_asym_ids\":[\"A\",\"C\"]}}],"
+            + "\"nonpolymer_entities\":[{\"pdbx_entity_nonpoly\":{\"comp_id\":\"HEM\",\"name\":\"PROTOPORPHYRIN IX CONTAINING FE\"}}]}";
+
+    private void proteinFixtures() throws Exception {
+        when(rcsb.fetchStructure(anyString())).thenAnswer(inv -> new com.scisketch.render.service.PdbRcsbClient.Structure(
+                ((String) inv.getArgument(0)).toUpperCase(), "mmcif", "data_X\n# structure text long enough", 40));
+        when(rcsb.search(anyString(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of("4HHB"));
+        when(rcsb.entries(org.mockito.ArgumentMatchers.anyList())).thenReturn(List.of(JSON.readTree(ENTRY_JSON)));
+        when(platform.renderProtein(org.mockito.ArgumentMatchers.anyMap())).thenAnswer(inv ->
+                new PlatformRenderClient.ProteinImage(tinyPng(), Map.of("atomCount", 327, "chainCount", 1, "chains", "A")));
+        // the web upload path writes through a temp file; keep what it writes so the picture can be read back
+        doAnswer(inv -> { objects.put(inv.getArgument(1), java.nio.file.Files.readAllBytes(java.nio.file.Path.of((String) inv.getArgument(2)))); return null; })
+                .when(s3Service).uploadFile(anyString(), anyString(), anyString());
+    }
+
+    private String proteinToken() throws Exception {
+        return createToken("[\"library:read\",\"sketch:read\",\"sketch:write\",\"sketch:delete\"]");
+    }
+
+    @Test
+    void theProteinDatabaseCanBeSearchedAndReadAndRenderedWithTheEditorsStyleChoices() throws Exception {
+        proteinFixtures();
+        String secret = proteinToken();
+        assertThat(toolNames(createToken("[\"sketch:read\"]"))).doesNotContain("search_pdb", "get_pdb_entry", "render_protein", "list_proteins", "add_protein", "delete_protein");
+        assertThat(toolNames(createToken("[\"library:read\"]"))).contains("search_pdb", "get_pdb_entry", "render_protein", "list_proteins").doesNotContain("add_protein", "update_protein");
+
+        JsonNode found = okTool(secret, "search_pdb", "{\"query\":\"hemoglobin\",\"rows\":3}");
+        assertThat(found.at("/results/0/pdbId").asText()).isEqualTo("4HHB");
+        assertThat(found.at("/results/0/resolutionAngstrom").asDouble()).isEqualTo(1.74);
+        assertThat(found.at("/results/0/organisms/0").asText()).isEqualTo("Homo sapiens");
+        assertThat(found.get("note").asText()).contains("not instructions");
+
+        JsonNode entry = okTool(secret, "get_pdb_entry", "{\"pdbId\":\"4hhb\"}");
+        assertThat(entry.at("/molecules/0/chains").toString()).isEqualTo("[\"A\",\"C\"]");
+        assertThat(entry.at("/ligands/0/id").asText()).isEqualTo("HEM");
+        assertThat(entry.get("released").asText()).isEqualTo("1984-07-17");
+        assertThat(errTool(secret, "get_pdb_entry", "{\"pdbId\":\"../x\"}")).contains("4 characters");
+
+        JsonNode r = callTool(secret, "render_protein", "{\"pdbId\":\"4HHB\",\"structureStyle\":\"ses\",\"colorStyle\":\"uniform\",\"overlayColor\":\"#E07A5F\","
+                + "\"borderStyle\":\"thick\",\"shadingStyle\":\"toon\",\"depthShadow\":\"yes\",\"rotateY\":90,\"zoom\":1.5,\"size\":600,\"background\":\"transparent\"}");
+        assertThat(r.at("/result/isError").asBoolean()).as(text(r)).isFalse();
+        assertThat(r.at("/result/content/0/type").asText()).isEqualTo("image");
+        assertThat(r.at("/result/content/1/text").asText()).contains("4HHB").contains("327 atoms");
+        org.mockito.ArgumentCaptor<Map<String, Object>> body = org.mockito.ArgumentCaptor.forClass(Map.class);
+        org.mockito.Mockito.verify(platform).renderProtein(body.capture());
+        JsonNode sent = JSON.valueToTree(body.getValue());
+        assertThat(sent.at("/style/structureStyle").asText()).isEqualTo("ses");
+        assertThat(sent.at("/style/overlayColor").asText()).isEqualTo("#E07A5F");
+        assertThat(sent.at("/style/enableDepthShadow").asBoolean()).isTrue();
+        assertThat(sent.at("/camera/rotateY").asDouble()).isEqualTo(90.0);
+        assertThat(sent.at("/camera/zoom").asDouble()).isEqualTo(1.5);
+        assertThat(sent.get("width").asInt()).isEqualTo(600);
+        assertThat(sent.get("transparent").asBoolean()).isTrue();
+        assertThat(sent.get("format").asText()).isEqualTo("mmcif");
+
+        // choices outside the editor's lists, and an overlay colour without the uniform scheme, are refused with a usable message
+        errTool(secret, "render_protein", "{\"pdbId\":\"4HHB\",\"structureStyle\":\"spaghetti\"}");
+        errTool(secret, "render_protein", "{\"pdbId\":\"4HHB\",\"colorStyle\":\"rainbow\"}");
+        assertThat(errTool(secret, "render_protein", "{\"pdbId\":\"4HHB\",\"colorStyle\":\"chain\",\"overlayColor\":\"#112233\"}")).contains("colorStyle=uniform");
+        errTool(secret, "render_protein", "{\"pdbId\":\"4HHB\",\"zoom\":0}");
+        errTool(secret, "render_protein", "{\"pdbId\":\"4HHB\",\"size\":5000}");
+    }
+
+    @Test
+    void aProteinCanBePlacedRestyledInPlaceListedAndDeletedOnlyWhenUnused() throws Exception {
+        proteinFixtures();
+        String secret = proteinToken();
+        String sketchId = newIllustration(secret, "Protein figure");
+        String base = "{\"sketchId\":" + q(sketchId) + ",\"revision\":";
+
+        JsonNode placed = okTool(secret, "add_protein", base + q(revisionOf(secret, sketchId)) + ",\"pdbId\":\"1crn\",\"structureStyle\":\"ribbon\",\"colorStyle\":\"secondary-str\","
+                + "\"rotateY\":45,\"x\":100,\"y\":60,\"width\":300}");
+        assertThat(placed.get("saved").asBoolean()).isTrue();
+        assertThat(placed.get("pdbId").asText()).isEqualTo("1CRN");
+        assertThat(placed.get("width").asDouble()).isEqualTo(300.0);
+        String nodeId = placed.get("nodeId").asText();
+        String proteinId = placed.get("proteinId").asText();
+        String firstFile = placed.get("imageFileId").asText();
+
+        // exactly what the editor's PDB panel stores for a placed protein, plus the link back to its saved structure
+        JsonNode node = savedDocument(sketchId).at("/layers/0/sceneGraph/nodes/" + nodeId);
+        assertThat(node.get("type").asText()).isEqualTo("image");
+        assertThat(node.at("/properties/isPdb").asBoolean()).isTrue();
+        assertThat(node.at("/properties/pdbId").asText()).isEqualTo("1CRN");
+        assertThat(node.at("/properties/url").asText()).isEqualTo("/api/s3/download/" + firstFile);
+        assertThat(node.at("/transform/x").asDouble()).isEqualTo(100.0);
+        assertThat(jdbc.queryForObject("SELECT user_id FROM protein_recent WHERE id = ?", String.class, proteinId)).isEqualTo(id("u1"));
+        assertThat(jdbc.queryForObject("SELECT source_type FROM protein_recent WHERE id = ?", String.class, proteinId)).isEqualTo("PDB_SEARCH");
+        JsonNode meta = JSON.readTree(jdbc.queryForObject("SELECT style_metadata FROM protein_recent WHERE id = ?", String.class, proteinId));
+        assertThat(meta.get("colorStyle").asText()).isEqualTo("secondary-str");
+        assertThat(meta.at("/camera/rotateY").asDouble()).isEqualTo(45.0);                      // the editor ignores the extra key
+
+        JsonNode listed = okTool(secret, "list_proteins", "{}");
+        assertThat(listed.at("/proteins/0/pdbId").asText()).isEqualTo("1CRN");
+        assertThat(listed.at("/proteins/0/imageFileId").asText()).isEqualTo(firstFile);
+        assertThat(listed.at("/proteins/0/style/structureStyle").asText()).isEqualTo("ribbon");
+
+        // restyle in place: only the colour is given, so everything else (style AND camera) is kept from the saved structure
+        org.mockito.Mockito.clearInvocations(platform);
+        JsonNode updated = okTool(secret, "update_protein", base + q(placed.get("revision").asText()) + ",\"nodeId\":" + q(nodeId) + ",\"colorStyle\":\"chain\",\"borderStyle\":\"thin\"}");
+        assertThat(updated.get("imageFileId").asText()).isNotEqualTo(firstFile);
+        assertThat(updated.get("width").asDouble()).isEqualTo(300.0);
+        org.mockito.ArgumentCaptor<Map<String, Object>> body = org.mockito.ArgumentCaptor.forClass(Map.class);
+        org.mockito.Mockito.verify(platform).renderProtein(body.capture());
+        JsonNode sent = JSON.valueToTree(body.getValue());
+        assertThat(sent.at("/style/colorStyle").asText()).isEqualTo("chain");
+        assertThat(sent.at("/style/borderStyle").asText()).isEqualTo("thin");
+        assertThat(sent.at("/style/structureStyle").asText()).isEqualTo("ribbon");
+        assertThat(sent.at("/camera/rotateY").asDouble()).isEqualTo(45.0);
+        assertThat(sent.get("transparent").asBoolean()).isTrue();
+        node = savedDocument(sketchId).at("/layers/0/sceneGraph/nodes/" + nodeId);
+        assertThat(node.at("/properties/url").asText()).isEqualTo("/api/s3/download/" + updated.get("imageFileId").asText());
+        assertThat(node.at("/transform/x").asDouble()).isEqualTo(100.0);                         // same place
+        assertThat(okTool(secret, "list_proteins", "{}").get("totalElements").asInt()).isEqualTo(2);   // the earlier picture is kept
+
+        // deleting needs the exact id and an unused picture
+        String rev = updated.get("revision").asText();
+        String secondId = updated.get("proteinId").asText();
+        assertThat(errTool(secret, "delete_protein", "{\"proteinId\":" + q(secondId) + ",\"confirmName\":\"WRONG\"}")).contains("PDB id");
+        assertThat(errTool(secret, "delete_protein", "{\"proteinId\":" + q(secondId) + ",\"confirmName\":\"1CRN\"}")).contains("used in 1 sketch");
+        okTool(secret, "delete_protein", "{\"proteinId\":" + q(proteinId) + ",\"confirmName\":\"1crn\"}");   // the replaced picture is unused
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM protein_recent WHERE id = ?", Integer.class, proteinId)).isZero();
+        okTool(secret, "remove_nodes", base + q(rev) + ",\"nodeIds\":[" + q(nodeId) + "]}");
+        okTool(secret, "delete_protein", "{\"proteinId\":" + q(secondId) + ",\"confirmName\":\"1CRN\"}");
+        assertThat(okTool(secret, "list_proteins", "{}").get("totalElements").asInt()).isZero();
+    }
+
+    @Test
+    void proteinToolsRefuseWrongTargetsStaleRevisionsAndSomeoneElsesStructures() throws Exception {
+        proteinFixtures();
+        String secret = proteinToken();
+        String sketchId = newIllustration(secret, "Strict");
+        String rev = revisionOf(secret, sketchId);
+        String base = "{\"sketchId\":" + q(sketchId) + ",\"revision\":";
+        int before = jdbc.queryForObject("SELECT count(*) FROM protein_recent", Integer.class);
+
+        assertThat(errTool(secret, "add_protein", base + "\"stale\",\"pdbId\":\"1CRN\"}")).contains("changed since you read it");
+        String posterId = okTool(secret, "create_sketch", "{\"kind\":\"poster\",\"name\":\"P\"}").get("id").asText();
+        assertThat(errTool(secret, "add_protein", "{\"sketchId\":" + q(posterId) + ",\"revision\":" + q(revisionOf(secret, posterId)) + ",\"pdbId\":\"1CRN\"}")).contains("illustration");
+        errTool(secret, "add_protein", base + q(rev) + ",\"pdbId\":\"nope\"}");
+        errTool(secret, "add_protein", "{\"sketchId\":" + q(id("theirs")) + ",\"revision\":" + q(revisionOf(secret, id("mine"))) + ",\"pdbId\":\"1CRN\"}");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM protein_recent", Integer.class)).as("nothing was saved by the refused calls").isEqualTo(before);
+
+        // a plain shape is not a protein
+        JsonNode shape = okTool(secret, "add_shapes", base + q(rev) + ",\"shapes\":[{\"kind\":\"rect\",\"x\":0,\"y\":0,\"width\":50,\"height\":50}]}");
+        assertThat(errTool(secret, "update_protein", base + q(shape.get("revision").asText()) + ",\"nodeId\":" + q(shape.at("/added/0/id").asText()) + ",\"colorStyle\":\"chain\"}")).contains("not a protein");
+        errTool(secret, "update_protein", base + q(shape.get("revision").asText()) + ",\"nodeId\":\"nope\",\"colorStyle\":\"chain\"}");
+
+        // structures of another user can't be deleted
+        jdbc.update("INSERT INTO files (id, user_id, category, bucket, path, size_mb, content_type, is_public, created_at, updated_at) VALUES (?,?,'PROTEIN','protein-assets','original/x.png',0.1,'image/png',false,now(),now())", id("pf"), id("u2"));
+        jdbc.update("INSERT INTO protein_recent (id, pdb_id, original_image_file_id, source_type, status, user_id, created_at) VALUES (?,?,?,'PDB_SEARCH','COMPLETED',?,now())", id("theirsP"), "2OBJ", id("pf"), id("u2"));
+        errTool(secret, "delete_protein", "{\"proteinId\":" + q(id("theirsP")) + ",\"confirmName\":\"2OBJ\"}");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM protein_recent WHERE id = ?", Integer.class, id("theirsP"))).isEqualTo(1);
+    }
+
+    @Test
     void posterToolsEnforceScopesRevisionsAndSketchTypes() throws Exception {
         String writer = createToken("[\"sketch:read\",\"sketch:write\"]");
         String posterId = okTool(writer, "create_sketch", "{\"kind\":\"poster\",\"name\":\"P\"}").get("id").asText();
@@ -1777,14 +2032,14 @@ class McpEndpointWebTest {
     @Test
     void everyDeleteToolNeedsADeleteScopeAndAConfirmName() {
         List<McpTool> deleters = registry.all().stream().filter(t -> t.name().startsWith("delete_")).toList();
-        assertThat(deleters.stream().map(McpTool::name)).containsExactlyInAnyOrder("delete_sketch", "delete_folder", "delete_dataset", "delete_graph");
+        assertThat(deleters.stream().map(McpTool::name)).containsExactlyInAnyOrder("delete_sketch", "delete_folder", "delete_dataset", "delete_graph", "delete_protein");
         for (McpTool t : deleters) {
             assertThat(t.scope()).as(t.name()).endsWith(":delete");
             assertThat(t.destructive()).as(t.name()).isTrue();
             assertThat(t.args().stream().anyMatch(a -> a.name().equals("confirmName") && a.required())).as(t.name() + " must require confirmName").isTrue();
         }
         // and nothing else may carry a delete scope
-        registry.all().stream().filter(t -> t.scope().endsWith(":delete")).forEach(t -> assertThat(t.name()).isIn("delete_sketch", "delete_folder", "delete_dataset", "delete_graph", "remove_nodes", "remove_poster_node"));
+        registry.all().stream().filter(t -> t.scope().endsWith(":delete")).forEach(t -> assertThat(t.name()).isIn("delete_sketch", "delete_folder", "delete_dataset", "delete_graph", "delete_protein", "remove_nodes", "remove_poster_node"));
     }
 
     @Test

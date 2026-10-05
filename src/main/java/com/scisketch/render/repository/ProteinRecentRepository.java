@@ -21,4 +21,7 @@ public interface ProteinRecentRepository extends JpaRepository<ProteinRecent, St
 
     Page<ProteinRecent> findByUserAndOrg_IdAndSourceTypeOrderByCreatedAtDesc(Users user, String orgId,
             SourceType sourceType, Pageable pageable);
+
+    /** The saved structure whose (cropped) picture is this file, if it belongs to the user -- how a placed protein is traced back to its style. */
+    java.util.Optional<ProteinRecent> findFirstByOriginalImageFile_IdAndUser_Id(String fileId, String userId);
 }

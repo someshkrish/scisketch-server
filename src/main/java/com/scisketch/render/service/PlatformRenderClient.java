@@ -64,6 +64,45 @@ public class PlatformRenderClient {
         return post("/internal/charts/render", body);
     }
 
+    /** A drawn structure: the PNG and the summary the renderer read from it (atom count, chain count, chain ids). */
+    public record ProteinImage(byte[] png, Map<String, Object> info) {
+    }
+
+    /**
+     * One PDB / mmCIF structure drawn with Mol* as a PNG (platform {@code POST /internal/proteins/render}). {@code body} carries format,
+     * data (the file's text), label, style, camera, width, height and transparent; the platform validates all of it again.
+     */
+    public ProteinImage renderProtein(Map<String, Object> body) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.setAccept(java.util.List.of(MediaType.IMAGE_PNG));
+        headers.set("x-internal-service-token", tokenService.issue(springServiceSecret, "scisketch-server"));
+        try {
+            ResponseEntity<byte[]> response = restTemplate.postForEntity(platformUrl + "/internal/proteins/render", new HttpEntity<>(body, headers), byte[].class);
+            byte[] png = response.getBody();
+            if (png == null || png.length == 0) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "The render service returned no image");
+            Map<String, Object> info = new HashMap<>();
+            String raw = response.getHeaders().getFirst("X-Protein-Info");
+            if (raw != null) {
+                try {
+                    info = new com.fasterxml.jackson.databind.ObjectMapper().readValue(raw, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() { });
+                } catch (java.io.IOException e) {
+                    LOGGER.warning("Unreadable X-Protein-Info header");
+                }
+            }
+            return new ProteinImage(png, info);
+        } catch (HttpStatusCodeException e) {
+            LOGGER.warning("Platform /internal/proteins/render responded " + e.getStatusCode());
+            if (e.getStatusCode().is4xxClientError()) {
+                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "This structure can't be drawn (it may be too large or not a valid structure file).");
+            }
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "The render service failed or took too long. Please try again.");
+        } catch (RestClientException e) {
+            LOGGER.severe("Platform /internal/proteins/render unreachable: " + e.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "The render service is unavailable. Please try again.");
+        }
+    }
+
     private byte[] post(String path, Map<String, Object> body) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);

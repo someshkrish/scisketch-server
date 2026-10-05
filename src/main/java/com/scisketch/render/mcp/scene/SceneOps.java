@@ -386,6 +386,112 @@ public final class SceneOps {
         return id;
     }
 
+    // ---- pen paths -----------------------------------------------------------------------------------------------------
+
+    /** How a pen path looks. {@code fill} null means no fill (an open path is never filled by the pen), as in the editor. */
+    public record PenStyle(String fill, String stroke, double strokeWidth, double opacity, Double dash) {
+    }
+
+    /**
+     * Adds pen strokes the way the editor's pen tool does (CanvasArea finalizePenDrawing): one {@code path} node per stroke at the
+     * stroke's top-left, anchors stored relative to it, {@code pathData} derived from them, {@code width}/{@code height} the anchors'
+     * box. With {@code group} the strokes become the children of one {@code group} node so the drawing moves as one object.
+     * {@code contours} are in slide coordinates. Returns the ids of the created nodes (the group's id first when grouped).
+     */
+    public static List<String> addPaths(ObjectNode graph, List<PenPaths.Contour> contours, List<PenStyle> styles, boolean group) {
+        ObjectNode nodes = (ObjectNode) graph.get("nodes");
+        int needed = contours.size() + (group ? 1 : 0);
+        if (nodes.size() + needed > MAX_NODES_PER_GRAPH) {
+            throw new McpToolException("This slide would exceed " + MAX_NODES_PER_GRAPH + " objects; use a new slide.");
+        }
+        String rootId = graph.path("root").asText();
+        JsonNode root = nodes.get(rootId);
+        if (root == null || !root.isObject()) throw new McpToolException("This slide's scene graph is damaged (no root).");
+
+        double gx = 0, gy = 0, gx2 = 0, gy2 = 0;
+        if (group) {
+            gx = Double.MAX_VALUE;
+            gy = Double.MAX_VALUE;
+            gx2 = -Double.MAX_VALUE;
+            gy2 = -Double.MAX_VALUE;
+            for (PenPaths.Contour c : contours) {
+                double[] b = c.bounds();
+                gx = Math.min(gx, b[0]);
+                gy = Math.min(gy, b[1]);
+                gx2 = Math.max(gx2, b[2]);
+                gy2 = Math.max(gy2, b[3]);
+            }
+        }
+
+        List<String> ids = new ArrayList<>();
+        ObjectNode groupNode = null;
+        String parentId = rootId;
+        if (group) {
+            String gid = newId("group");
+            groupNode = F.objectNode();
+            groupNode.put("id", gid);
+            groupNode.put("type", "group");
+            groupNode.put("parent", rootId);
+            groupNode.putArray("children");
+            groupNode.set("transform", transform(gx, gy, 0));
+            ObjectNode gp = groupNode.putObject("properties");
+            gp.put("width", gx2 - gx);
+            gp.put("height", gy2 - gy);
+            gp.put("opacity", 1);
+            gp.put("visible", true);
+            gp.put("draggable", true);
+            gp.put("locked", false);
+            groupNode.putObject("metadata").put("createdAt", now()).put("modifiedAt", now());
+            nodes.set(gid, groupNode);
+            ((ArrayNode) root.get("children")).add(gid);
+            ids.add(gid);
+            parentId = gid;
+        }
+
+        for (int i = 0; i < contours.size(); i++) {
+            PenPaths.Contour world = contours.get(i);
+            PenStyle st = styles.get(i);
+            double[] b = world.bounds();
+            // inside a group the stroke sits relative to the group's origin; otherwise at its own top-left
+            double ox = group ? gx : 0, oy = group ? gy : 0;
+            PenPaths.Contour local = world.relativeTo(b[0], b[1]);
+
+            ObjectNode props = F.objectNode();
+            ArrayNode segs = props.putArray("segments");
+            for (PenPaths.Anchor a : local.anchors()) {
+                ObjectNode seg = segs.addObject();
+                seg.put("x", a.x).put("y", a.y).put("inX", a.inX).put("inY", a.inY).put("outX", a.outX).put("outY", a.outY);
+            }
+            props.put("closed", local.closed());
+            props.put("pathData", PenPaths.toPathData(local.anchors(), local.closed()));
+            props.put("width", b[2] - b[0]);
+            props.put("height", b[3] - b[1]);
+            if (st.fill() == null) props.putNull("fill"); else props.put("fill", st.fill());
+            props.put("stroke", st.stroke());
+            props.put("strokeWidth", st.strokeWidth());
+            props.put("opacity", st.opacity());
+            if (st.dash() != null) props.put("dash", st.dash());
+            props.put("visible", true);
+            props.put("draggable", true);
+            props.put("locked", false);
+
+            String id = newId("path");
+            ObjectNode node = F.objectNode();
+            node.put("id", id);
+            node.put("type", "path");
+            node.put("parent", parentId);
+            node.putArray("children");
+            node.set("transform", transform(b[0] - ox, b[1] - oy, 0));
+            node.set("properties", props);
+            node.putObject("metadata").put("createdAt", now()).put("modifiedAt", now());
+            nodes.set(id, node);
+            if (group) ((ArrayNode) groupNode.get("children")).add(id);
+            else ((ArrayNode) root.get("children")).add(id);
+            ids.add(id);
+        }
+        return ids;
+    }
+
     private static ObjectNode textDefaults(ToolArgs a) {
         ObjectNode p = F.objectNode();
         p.put("text", a.str("text"));
@@ -468,6 +574,10 @@ public final class SceneOps {
 
         if (u.has("width") || u.has("height")) {
             if (poster) throw new McpToolException("Resizing is not supported on posters.");
+            if (type.equals("path") || type.equals("group")) {
+                // width/height are only the stored bounding box; the geometry would not change, so the call would "work" and do nothing
+                throw new McpToolException("A pen path or group can't be resized with update_nodes; redraw it with draw_paths using `scale`, or move it with x/y.");
+            }
             double nw = u.has("width") ? u.number("width") : w;
             double nh = u.has("height") ? u.number("height") : h;
             double oldLeft = tr.path("x").asDouble() - (centred ? w / 2 : 0);

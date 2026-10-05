@@ -1,0 +1,35 @@
+{
+ "structureStyles": [
+  "ribbon",
+  "tube",
+  "trace",
+  "lines",
+  "licorice",
+  "ball-stick",
+  "vdw",
+  "sas",
+  "ses",
+  "quick-surface",
+  "contact-surface"
+ ],
+ "colorStyles": [
+  "uniform",
+  "sequence",
+  "secondary-str",
+  "hydrophobicity",
+  "temperature",
+  "molecule",
+  "chain",
+  "element",
+  "residue"
+ ],
+ "borderStyles": [
+  "none",
+  "thin",
+  "thick"
+ ],
+ "shadingStyles": [
+  "flat",
+  "toon"
+ ]
+}

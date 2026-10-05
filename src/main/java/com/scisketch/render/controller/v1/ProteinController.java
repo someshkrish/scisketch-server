@@ -156,20 +156,17 @@ public class ProteinController {
                 return ResponseEntity.status(org.springframework.http.HttpStatus.FORBIDDEN).build();
             }
 
-            // Cleanup S3
-            fileService.delete(recent.getOriginalImageFile().getId());
-            if (recent.getThumbnailFile() != null) {
-                fileService.delete(recent.getThumbnailFile().getId());
-            }
-            if (recent.getIconFile() != null) {
-                fileService.delete(recent.getIconFile().getId());
-            }
-            if (recent.getPdbFile() != null) {
-                fileService.delete(recent.getPdbFile().getId());
-            }
-
-            // Delete from DB
+            // Remove the row first: it holds foreign keys to these files, so deleting the files first fails (and the user could never delete a protein).
+            java.util.List<String> fileIds = new java.util.ArrayList<>();
+            fileIds.add(recent.getOriginalImageFile().getId());
+            if (recent.getThumbnailFile() != null) fileIds.add(recent.getThumbnailFile().getId());
+            if (recent.getIconFile() != null) fileIds.add(recent.getIconFile().getId());
+            if (recent.getPdbFile() != null) fileIds.add(recent.getPdbFile().getId());
             proteinRecentRepository.delete(recent);
+            proteinRecentRepository.flush();
+
+            // Cleanup S3 and the file rows
+            fileIds.forEach(fileService::delete);
 
             return ResponseEntity.noContent().build();
         } catch (Exception e) {
