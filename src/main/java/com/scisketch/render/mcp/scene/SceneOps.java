@@ -647,7 +647,7 @@ public final class SceneOps {
      * Absolute [startX, startY, endX, endY] of a straight line node, using the editor's drawing rule: each point p is
      * drawn at (transform + p - 2*mid), where mid is the centre of the points' bounding box.
      */
-    private static double[] lineEnds(ObjectNode node) {
+    public static double[] lineEnds(ObjectNode node) {
         JsonNode pts = node.path("properties").path("points");
         int n = pts.size();
         double minX = Double.MAX_VALUE, maxX = -Double.MAX_VALUE, minY = Double.MAX_VALUE, maxY = -Double.MAX_VALUE;

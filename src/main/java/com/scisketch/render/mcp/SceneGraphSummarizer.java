@@ -40,9 +40,15 @@ final class SceneGraphSummarizer {
                 int n = countGraph(layer.has("sceneGraph") ? layer.get("sceneGraph") : layer, into, acc);
                 total += n;
                 Map<String, Object> slide = new LinkedHashMap<>();
+                slide.put("position", slides.size() + 1);
                 slide.put("id", McpBounds.text(layer, "id", 80));
                 String title = McpBounds.text(layer, "title", 120);
                 slide.put("title", title != null ? title : McpBounds.text(layer, "name", 120));
+                slide.put("colour", McpBounds.text(layer, "colour", 20));
+                JsonNode w = layer.path("width").isNumber() ? layer.get("width") : root.path("width");
+                JsonNode h = layer.path("height").isNumber() ? layer.get("height") : root.path("height");
+                slide.put("width", w.isNumber() ? w.numberValue() : null);
+                slide.put("height", h.isNumber() ? h.numberValue() : null);
                 slide.put("nodeCount", n);
                 slide.put("nodeTypes", into);
                 slides.add(slide);

@@ -243,8 +243,12 @@ public class RenderMcpTools implements McpToolProvider {
 
     // ---- illustration slide ----------------------------------------------------------------------------
 
+    /** One slide of an illustration ready for the renderer: the whole document reduced to that slide, uploaded pictures inlined for this user. */
+    record PreparedSlide(Map<String, Object> document, String slideId, String title, String sketchName, JsonNode layer) {
+    }
+
     @SuppressWarnings("unchecked")
-    private Object renderSlide(String userId, String sketchId, String slideId, int dpi) {
+    PreparedSlide prepareSlide(String userId, String sketchId, String slideId) {
         SketchEditor.Snapshot snap = editor.read(userId, sketchId);   // VIEW check + parsed content
         if (snap.poster()) throw new McpToolException("This is a poster; use render_poster to draw it.");
         JsonNode layers = snap.doc().path("layers");
@@ -263,10 +267,13 @@ public class RenderMcpTools implements McpToolProvider {
         Map<String, Object> oneSlide = mapper.convertValue(snap.doc(), new TypeReference<LinkedHashMap<String, Object>>() { });
         oneSlide.put("layers", new ArrayList<>(List.of(mapper.convertValue(layer, Map.class))));
         inliner.inline(oneSlide, userId);   // fresh throwaway copy; resolves the user's own uploaded images for the renderer
+        return new PreparedSlide(oneSlide, id, layer.path("title").asText(id), snap.name(), layer);
+    }
 
-        byte[] png = platform.renderSlide(oneSlide, id, dpi);
-        String title = layer.path("title").asText(id);
-        return new McpImage(png, "Slide \"" + McpBounds.clip(title, 80) + "\" of \"" + McpBounds.clip(snap.name(), 80) + "\" at " + dpi + " dpi (96 = native size).");
+    private Object renderSlide(String userId, String sketchId, String slideId, int dpi) {
+        PreparedSlide slide = prepareSlide(userId, sketchId, slideId);
+        byte[] png = platform.renderSlide(slide.document(), slide.slideId(), dpi);
+        return new McpImage(png, "Slide \"" + McpBounds.clip(slide.title(), 80) + "\" of \"" + McpBounds.clip(slide.sketchName(), 80) + "\" at " + dpi + " dpi (96 = native size).");
     }
 
     // ---- poster ----------------------------------------------------------------------------------------

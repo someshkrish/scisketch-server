@@ -1,0 +1,149 @@
+{
+  "version": 1,
+  "note": "Single definition of the slide lint rules' tunables and message keys, shared by the Java rules (scisketch-server, used by the MCP lint_slide tool) and the client port (scisketch-client/src/features/sketch/lint/slideLint.js). The client fetches it from GET /lint/v1/rules. Keys ending in Px are scaled by canvasWidth / referenceWidth. Message keys live in the i18n bundles (lint.*) with {{param}} placeholders. LintParityTest keeps both implementations identical.",
+  "global": {
+    "referenceWidth": 960,
+    "minScale": 0.25,
+    "defaultMarginPercent": 2,
+    "defaultMinFontPx": 12,
+    "invisibleOpacity": 0.02,
+    "fullBleedShare": 0.85,
+    "textExtentPaddingPx": 2,
+    "maxIssues": 60,
+    "severityOrder": ["error", "warning", "info"],
+    "labelIdSuffix": 4,
+    "mcpFixKeys": ["nodeId", "x", "y", "x2", "y2", "width", "height", "fontSize", "fill", "strokeWidth"]
+  },
+  "rules": [
+    {
+      "id": "out-of-bounds",
+      "messages": ["lint.outOfBounds.outside", "lint.outOfBounds.cutOff"],
+      "advice": ["lint.outOfBounds.outsideAdvice", "lint.outOfBounds.tooBigAdvice"],
+      "tolerancePx": 3
+    },
+    {
+      "id": "text-covered",
+      "messages": ["lint.textCovered.message"],
+      "advice": ["lint.textCovered.advice"],
+      "minCoveredShare": 0.4
+    },
+    {
+      "id": "text-overlap",
+      "messages": ["lint.textOverlap.message"],
+      "advice": ["lint.textOverlap.advice"],
+      "minShare": 0.2,
+      "gapPx": 4,
+      "maxReported": 15
+    },
+    {
+      "id": "text-overflow",
+      "messages": ["lint.textOverflow.sideways", "lint.textOverflow.vertical", "lint.textOverflow.both"],
+      "advice": ["lint.textOverflow.advice"],
+      "tolerancePx": 2,
+      "cardMinAreaShare": 0.5,
+      "anchorInsetPx": 4,
+      "anchorMaxHeightPx": 40,
+      "paddingPx": 8,
+      "minFixWidthPx": 20
+    },
+    {
+      "id": "low-contrast",
+      "messages": ["lint.lowContrast.message", "lint.lowContrast.busy"],
+      "advice": ["lint.lowContrast.adviceFix", "lint.lowContrast.adviceNoFix", "lint.lowContrast.busyAdvice"],
+      "minTextAlpha": 0.3,
+      "normalRatio": 4.5,
+      "largeRatio": 3,
+      "errorBelowRatio": 3,
+      "largeFontPx": 24,
+      "largeBoldFontPx": 18.66,
+      "busySpread": 0.4,
+      "busyBelowRatio": 7,
+      "suggestStep": 0.005,
+      "suggestMarginRatio": 0.1,
+      "darkColour": "#111827",
+      "lightColour": "#FFFFFF"
+    },
+    {
+      "id": "font-too-small",
+      "messages": ["lint.fontTooSmall.message"],
+      "advice": [],
+      "errorBelowShare": 0.75
+    },
+    {
+      "id": "dangling-arrow",
+      "messages": ["lint.danglingArrow.end", "lint.danglingArrow.start", "lint.danglingArrow.endNear", "lint.danglingArrow.startNear"],
+      "advice": ["lint.danglingArrow.advice"],
+      "touchPx": 10,
+      "regionPx": 14,
+      "suggestWithinPx": 80
+    },
+    {
+      "id": "near-edge",
+      "messages": ["lint.nearEdge.message"],
+      "advice": [],
+      "tolerancePx": 3,
+      "wideShare": 0.9,
+      "maxReported": 8
+    },
+    {
+      "id": "narrow-text",
+      "messages": ["lint.narrowText.message"],
+      "advice": ["lint.narrowText.advice"],
+      "minLines": 3,
+      "minWords": 4,
+      "widthInFontSizes": 4,
+      "fixWidthInFontSizes": 14
+    },
+    {
+      "id": "empty-text",
+      "messages": ["lint.emptyText.message"],
+      "advice": ["lint.emptyText.advice"]
+    },
+    {
+      "id": "placeholder-text",
+      "messages": ["lint.placeholderText.message"],
+      "advice": ["lint.placeholderText.advice"],
+      "pattern": "^(header|text|caption|title|subtitle|label|lorem ipsum.*|untitled.*|double.?click.*|click to.*|your text.*|add text.*|text here)$"
+    },
+    {
+      "id": "shape-overlap",
+      "messages": ["lint.shapeOverlap.message"],
+      "advice": ["lint.shapeOverlap.advice"],
+      "minShare": 0.06,
+      "maxShare": 0.85,
+      "gapPx": 8,
+      "maxReported": 8,
+      "boxShapes": ["rect", "rectangle", "rounded_rect", "roundedRect", "circle", "ellipse", "diamond", "triangle", "star", "regularPolygon", "pentagon", "hexagon"]
+    },
+    {
+      "id": "near-miss-alignment",
+      "messages": ["lint.alignment.left", "lint.alignment.top"],
+      "advice": ["lint.alignment.leftAdvice", "lint.alignment.topAdvice"],
+      "windowPx": 4,
+      "epsilon": 0.5,
+      "maxReported": 6
+    },
+    {
+      "id": "tiny-object",
+      "messages": ["lint.tinyObject.hairline", "lint.tinyObject.transparent", "lint.tinyObject.small"],
+      "advice": ["lint.tinyObject.advice"],
+      "hairlineBelow": 0.75,
+      "minOpacity": 0.05,
+      "smallerThan": 3
+    },
+    {
+      "id": "many-fonts",
+      "messages": ["lint.manyFonts.families", "lint.manyFonts.sizes"],
+      "advice": [],
+      "maxFamilies": 3,
+      "maxSizes": 7
+    },
+    {
+      "id": "dense-slide",
+      "messages": ["lint.denseSlide.message"],
+      "advice": [],
+      "maxObjects": 45,
+      "maxWords": 120
+    }
+  ]
+}

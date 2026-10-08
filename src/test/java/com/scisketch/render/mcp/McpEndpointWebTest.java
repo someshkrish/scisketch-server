@@ -217,7 +217,7 @@ class McpEndpointWebTest {
         String secret = createToken("[\"sketch:read\"]");
         List<String> names = new ArrayList<>();
         rpc(secret, "tools/list", "{}").at("/result/tools").forEach(t -> names.add(t.get("name").asText()));
-        assertThat(names).containsExactlyInAnyOrder("list_sketches", "list_shared_sketches", "list_folders", "get_sketch", "get_sketch_outline", "list_nodes", "get_poster_settings", "get_poster_guide", "render_slide", "render_poster");
+        assertThat(names).containsExactlyInAnyOrder("list_sketches", "list_shared_sketches", "list_folders", "get_sketch", "get_sketch_outline", "list_nodes", "get_poster_settings", "get_poster_guide", "render_slide", "render_poster", "lint_slide");
     }
 
     @Test
@@ -1204,6 +1204,56 @@ class McpEndpointWebTest {
         assertThat(errTool(secret, "render_slide", "{\"sketchId\":" + q(posterId) + "}")).contains("poster");
     }
 
+    @Test
+    void lintSlideChecksWhatTheRendererMeasuredAndSuggestsFixesWithoutChangingTheSketch() throws Exception {
+        byte[] png = tinyPng();
+        when(platform.renderSlide(org.mockito.ArgumentMatchers.any(), anyString(), org.mockito.ArgumentMatchers.anyDouble())).thenReturn(png);
+        String secret = createToken("[\"sketch:read\",\"sketch:write\"]");
+        String sketchId = newIllustration(secret, "Figure");
+        okTool(secret, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(revisionOf(secret, sketchId))
+                + ",\"shapes\":[{\"kind\":\"rect\",\"x\":100,\"y\":100,\"width\":200,\"height\":80},{\"kind\":\"text\",\"x\":110,\"y\":110,\"text\":\"Pale text\",\"fill\":\"#DDDDDD\"}]}");
+        JsonNode nodes = okTool(secret, "list_nodes", "{\"sketchId\":" + q(sketchId) + "}");
+        String rectId = nodes.at("/nodes/0/id").asText();
+        String textId = nodes.at("/nodes/1/id").asText();
+        String measured = "{\"canvas\":{\"width\":960,\"height\":672},\"nodes\":["
+                + "{\"id\":" + q(rectId) + ",\"type\":\"rect\",\"z\":0,\"visible\":true,\"opacity\":1,\"rect\":{\"x\":100,\"y\":100,\"width\":200,\"height\":80},\"texts\":[]},"
+                + "{\"id\":" + q(textId) + ",\"type\":\"text\",\"z\":1,\"visible\":true,\"opacity\":1,\"rect\":{\"x\":110,\"y\":110,\"width\":150,\"height\":24},\"texts\":[{\"text\":\"Pale text\","
+                + "\"fontSize\":20,\"fontFamily\":\"Roboto\",\"fontStyle\":\"normal\",\"align\":\"left\",\"fill\":\"#DDDDDD\",\"lines\":1,\"maxLineWidth\":90,"
+                + "\"rect\":{\"x\":110,\"y\":110,\"width\":150,\"height\":24},\"background\":{\"hex\":\"#FFFFFF\",\"luminance\":1,\"spread\":0.01}}]}]}";
+        when(platform.measureSlide(org.mockito.ArgumentMatchers.any(), anyString())).thenReturn(JSON.readTree(measured));
+        String before = revisionOf(secret, sketchId);
+
+        JsonNode r = callTool(secret, "lint_slide", "{\"sketchId\":" + q(sketchId) + "}");
+        assertThat(r.at("/result/isError").asBoolean()).as(text(r)).isFalse();
+        assertThat(r.at("/result/content/0/type").asText()).isEqualTo("image");
+        JsonNode report = JSON.readTree(r.at("/result/content/1/text").asText());
+        assertThat(report.at("/summary/errors").asInt()).isEqualTo(1);
+        assertThat(report.get("clean").asBoolean()).isFalse();
+        JsonNode issue = report.at("/issues/0");
+        assertThat(issue.get("rule").asText()).isEqualTo("low-contrast");
+        assertThat(issue.at("/nodeIds/0").asText()).isEqualTo(textId);
+        assertThat(issue.at("/fix/tool").asText()).isEqualTo("update_nodes");
+        assertThat(issue.at("/fix/updates/0/fill").asText()).matches("#[0-9A-F]{6}").isNotEqualToIgnoringCase("#DDDDDD");   // the nearest readable grey
+        assertThat(revisionOf(secret, sketchId)).isEqualTo(before);       // read-only
+
+        // the suggested fix, applied, makes it clean; ignore switches a rule off; annotate=no is text only and draws nothing
+        org.mockito.Mockito.clearInvocations(platform);
+        JsonNode plain = okTool(secret, "lint_slide", "{\"sketchId\":" + q(sketchId) + ",\"annotate\":\"no\",\"ignore\":[\"low-contrast\"]}");
+        assertThat(plain.at("/summary/errors").asInt()).isZero();
+        assertThat(plain.get("clean").asBoolean()).isTrue();
+        assertThat(plain.get("ignoredRules").get(0).asText()).isEqualTo("low-contrast");
+        org.mockito.Mockito.verify(platform, org.mockito.Mockito.never()).renderSlide(org.mockito.ArgumentMatchers.any(), anyString(), org.mockito.ArgumentMatchers.anyDouble());
+
+        assertThat(errTool(secret, "lint_slide", "{\"sketchId\":" + q(sketchId) + ",\"ignore\":[\"nope\"]}")).contains("Unknown rule");
+        errTool(secret, "lint_slide", "{\"sketchId\":" + q(sketchId) + ",\"slideId\":\"nope\"}");
+        errTool(secret, "lint_slide", "{\"sketchId\":" + q(id("theirs")) + "}");
+        String posterId = okTool(secret, "create_sketch", "{\"kind\":\"poster\",\"name\":\"P\"}").get("id").asText();
+        assertThat(errTool(secret, "lint_slide", "{\"sketchId\":" + q(posterId) + "}")).contains("poster");
+
+        // a token without sketch:read does not even see it
+        assertThat(toolNames(createToken("[\"graph:read\"]"))).doesNotContain("lint_slide");
+    }
+
     // ---- poster sections ----------------------------------------------------------------------------
 
     private String revision(JsonNode editResult) { return editResult.get("revision").asText(); }
@@ -1726,6 +1776,106 @@ class McpEndpointWebTest {
     }
 
     @Test
+    void theSlidePanelsOperationsAreToolsAndPersistWhatTheEditorPersists() throws Exception {
+        String secret = createToken("[\"sketch:read\",\"sketch:write\",\"sketch:delete\"]");
+        String writer = createToken("[\"sketch:read\",\"sketch:write\"]");
+        assertThat(toolNames(createToken("[\"sketch:read\"]"))).doesNotContain("move_slide", "duplicate_slide", "set_slide_background", "set_slide_size", "remove_slide");
+        assertThat(toolNames(writer)).contains("move_slide", "duplicate_slide", "set_slide_background", "set_slide_size").doesNotContain("remove_slide");
+
+        String sketchId = newIllustration(secret, "Deck");
+        String base = "{\"sketchId\":" + q(sketchId) + ",\"revision\":";
+        JsonNode s1 = okTool(secret, "add_slide", base + q(revisionOf(secret, sketchId)) + ",\"title\":\"Intro\"}");
+        JsonNode s2 = okTool(secret, "add_slide", base + q(s1.get("revision").asText()) + ",\"title\":\"Methods\"}");
+        JsonNode s3 = okTool(secret, "add_slide", base + q(s2.get("revision").asText()) + ",\"title\":\"Results\"}");
+        String intro = s1.get("slideId").asText(), methods = s2.get("slideId").asText(), results = s3.get("slideId").asText();
+        String rev = s3.get("revision").asText();
+
+        // the outline now shows each slide's settings
+        JsonNode outline = okTool(secret, "get_sketch_outline", "{\"sketchId\":" + q(sketchId) + "}");
+        assertThat(outline.at("/outline/slides/0/position").asInt()).isEqualTo(1);
+        assertThat(outline.at("/outline/slides/0/colour").asText()).isEqualTo("#FFFFFF");
+        assertThat(outline.at("/outline/slides/0/width").asInt()).isEqualTo(960);
+
+        // reorder: by position, by direction; the saved array order is the order
+        JsonNode moved = okTool(secret, "move_slide", base + q(rev) + ",\"slideId\":" + q(results) + ",\"position\":1}");
+        assertThat(moved.get("movedTo").asInt()).isEqualTo(1);
+        assertThat(moved.at("/slides/0/title").asText()).isEqualTo("Results");
+        moved = okTool(secret, "move_slide", base + q(moved.get("revision").asText()) + ",\"slideId\":" + q(results) + ",\"direction\":\"end\"}");
+        assertThat(moved.at("/slides/2/slideId").asText()).isEqualTo(results);
+        JsonNode saved = savedDocument(sketchId);
+        assertThat(saved.at("/layers/2/id").asText()).isEqualTo(results);
+        assertThat(saved.at("/layers/2/order").asInt()).isEqualTo(2);
+        rev = moved.get("revision").asText();
+        assertThat(errTool(secret, "move_slide", base + q(rev) + ",\"slideId\":" + q(results) + ",\"direction\":\"down\"}")).contains("already last");
+        assertThat(errTool(secret, "move_slide", base + q(rev) + ",\"slideId\":" + q(results) + "}")).contains("exactly one");
+        errTool(secret, "move_slide", base + q(rev) + ",\"slideId\":" + q(results) + ",\"position\":99}");
+
+        // duplicate a slide that has content, then change the copy only
+        JsonNode drawn = okTool(secret, "add_shapes", base + q(rev) + ",\"slideId\":" + q(methods) + ",\"shapes\":[{\"kind\":\"rect\",\"x\":10,\"y\":10,\"width\":100,\"height\":50},{\"kind\":\"text\",\"x\":10,\"y\":80,\"text\":\"Hi\"}]}");
+        JsonNode dup = okTool(secret, "duplicate_slide", base + q(drawn.get("revision").asText()) + ",\"slideId\":" + q(methods) + ",\"title\":\"Methods B\"}");
+        String copyId = dup.get("newSlideId").asText();
+        saved = savedDocument(sketchId);
+        assertThat(saved.at("/layers/2/id").asText()).as("right after the original").isEqualTo(copyId);
+        assertThat(saved.at("/layers/2/sceneGraph/nodes").size()).isEqualTo(3);
+        String origNode = saved.at("/layers/1/sceneGraph/nodes/" + saved.at("/layers/1/sceneGraph/root").asText() + "/children/0").asText();   // the rect
+        assertThat(saved.at("/layers/2/sceneGraph/nodes/" + origNode).isMissingNode()).as("fresh ids").isTrue();
+        rev = dup.get("revision").asText();
+
+        // colour of one slide, then of all; canvas size shifts content as asked
+        JsonNode bg = okTool(secret, "set_slide_background", base + q(rev) + ",\"slideId\":" + q(copyId) + ",\"colour\":\"#FFF8EC\"}");
+        assertThat(bg.get("slidesChanged").asInt()).isEqualTo(1);
+        saved = savedDocument(sketchId);
+        assertThat(saved.at("/layers/2/colour").asText()).isEqualTo("#FFF8EC");
+        assertThat(saved.at("/layers/0/colour").asText()).isEqualTo("#FFFFFF");
+        assertThat(errTool(secret, "set_slide_background", base + q(bg.get("revision").asText()) + ",\"colour\":\"#000000\"}")).contains("slideId");
+        JsonNode all = okTool(secret, "set_slide_background", base + q(bg.get("revision").asText()) + ",\"colour\":\"#102030\",\"all\":\"yes\"}");
+        assertThat(all.get("slidesChanged").asInt()).isEqualTo(4);
+
+        JsonNode size = okTool(secret, "set_slide_size", base + q(all.get("revision").asText()) + ",\"preset\":\"Presentation 16:9\",\"keepContent\":\"center\"}");
+        assertThat(size.get("width").asInt()).isEqualTo(1920);
+        saved = savedDocument(sketchId);
+        assertThat(saved.get("width").asInt()).isEqualTo(1920);
+        assertThat(saved.at("/layers/3/width").asInt()).isEqualTo(1920);
+        assertThat(saved.at("/layers/1/sceneGraph/nodes/" + origNode + "/transform/x").asDouble()).isEqualTo(10.0 + 480);
+        assertThat(errTool(secret, "set_slide_size", base + q(size.get("revision").asText()) + ",\"width\":800}")).contains("both");
+        assertThat(errTool(secret, "set_slide_size", base + q(size.get("revision").asText()) + ",\"preset\":\"A4 Document\",\"width\":800,\"height\":600}")).contains("not both");
+        errTool(secret, "set_slide_size", base + q(size.get("revision").asText()) + ",\"width\":50,\"height\":50}");
+        rev = size.get("revision").asText();
+
+        // the rest of the canvas bar: units, aspect ratio, one slide only (it keeps its own size on reload), reset
+        JsonNode inches = okTool(secret, "set_slide_size", base + q(rev) + ",\"width\":8.5,\"height\":11,\"unit\":\"in\"}");
+        assertThat(inches.get("width").asInt()).isEqualTo(816);
+        assertThat(inches.get("height").asInt()).isEqualTo(1056);
+        JsonNode ratio = okTool(secret, "set_slide_size", base + q(inches.get("revision").asText()) + ",\"aspectRatio\":\"16:9\",\"width\":1600}");
+        assertThat(ratio.get("height").asInt()).isEqualTo(900);
+        JsonNode one = okTool(secret, "set_slide_size", base + q(ratio.get("revision").asText()) + ",\"applyTo\":\"slide\",\"slideId\":" + q(copyId) + ",\"preset\":\"Presentation 4:3\"}");
+        assertThat(one.get("appliedTo").asText()).contains(copyId);
+        saved = savedDocument(sketchId);
+        assertThat(saved.at("/layers/2/width").asInt()).isEqualTo(1024);
+        assertThat(saved.at("/layers/0/width").asInt()).isEqualTo(1600);
+        assertThat(saved.get("width").asInt()).as("the sketch-wide size stays").isEqualTo(1600);
+        assertThat(errTool(secret, "set_slide_size", base + q(one.get("revision").asText()) + ",\"applyTo\":\"slide\",\"preset\":\"Default\"}")).contains("slideId");
+        JsonNode reset = okTool(secret, "set_slide_size", base + q(one.get("revision").asText()) + ",\"preset\":\"Default\"}");
+        assertThat(reset.get("width").asInt()).isEqualTo(960);
+        assertThat(savedDocument(sketchId).at("/layers/2/width").asInt()).as("applyTo all also resets the slide that had its own size").isEqualTo(960);
+        rev = reset.get("revision").asText();
+
+        // removing needs the delete scope and the exact title; it leaves the others in order
+        assertThat(errTool(writer, "remove_slide", base + q(rev) + ",\"slideId\":" + q(copyId) + ",\"confirmTitle\":\"Methods B\"}")).contains("sketch:delete");
+        assertThat(errTool(secret, "remove_slide", base + q(rev) + ",\"slideId\":" + q(copyId) + ",\"confirmTitle\":\"methods b\"}")).contains("exact title");
+        JsonNode removed = okTool(secret, "remove_slide", base + q(rev) + ",\"slideId\":" + q(copyId) + ",\"confirmTitle\":\"Methods B\"}");
+        assertThat(removed.get("removedTitle").asText()).isEqualTo("Methods B");
+        assertThat(removed.get("slides").size()).isEqualTo(3);
+        assertThat(savedDocument(sketchId).get("layers").size()).isEqualTo(3);
+        assertThat(intro).isNotBlank();
+
+        // posters have no slides, and a stale revision changes nothing
+        String posterId = okTool(secret, "create_sketch", "{\"kind\":\"poster\",\"name\":\"P\"}").get("id").asText();
+        assertThat(errTool(secret, "move_slide", "{\"sketchId\":" + q(posterId) + ",\"revision\":" + q(revisionOf(secret, posterId)) + ",\"slideId\":\"x\",\"position\":1}")).contains("no slides");
+        assertThat(errTool(secret, "set_slide_size", base + "\"stale\",\"width\":800,\"height\":600}")).contains("changed since you read it");
+    }
+
+    @Test
     void posterToolsEnforceScopesRevisionsAndSketchTypes() throws Exception {
         String writer = createToken("[\"sketch:read\",\"sketch:write\"]");
         String posterId = okTool(writer, "create_sketch", "{\"kind\":\"poster\",\"name\":\"P\"}").get("id").asText();
@@ -2039,7 +2189,7 @@ class McpEndpointWebTest {
             assertThat(t.args().stream().anyMatch(a -> a.name().equals("confirmName") && a.required())).as(t.name() + " must require confirmName").isTrue();
         }
         // and nothing else may carry a delete scope
-        registry.all().stream().filter(t -> t.scope().endsWith(":delete")).forEach(t -> assertThat(t.name()).isIn("delete_sketch", "delete_folder", "delete_dataset", "delete_graph", "delete_protein", "remove_nodes", "remove_poster_node"));
+        registry.all().stream().filter(t -> t.scope().endsWith(":delete")).forEach(t -> assertThat(t.name()).isIn("delete_sketch", "delete_folder", "delete_dataset", "delete_graph", "delete_protein", "remove_nodes", "remove_poster_node", "remove_slide"));
     }
 
     @Test

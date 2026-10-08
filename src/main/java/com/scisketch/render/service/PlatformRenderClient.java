@@ -64,6 +64,33 @@ public class PlatformRenderClient {
         return post("/internal/charts/render", body);
     }
 
+    /**
+     * Where everything really is on one slide (platform {@code POST /internal/slides/measure}): bounds, wrapped text, draw order and the colour behind
+     * each text, as JSON. {@code sceneGraph} is one slide's document, as for {@link #renderSlide}.
+     */
+    public com.fasterxml.jackson.databind.JsonNode measureSlide(Map<String, Object> sceneGraph, String slideId) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("sceneGraph", sceneGraph);
+        body.put("slideId", slideId);
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.setAccept(java.util.List.of(MediaType.APPLICATION_JSON));
+        headers.set("x-internal-service-token", tokenService.issue(springServiceSecret, "scisketch-server"));
+        try {
+            ResponseEntity<com.fasterxml.jackson.databind.JsonNode> response = restTemplate.postForEntity(platformUrl + "/internal/slides/measure",
+                    new HttpEntity<>(body, headers), com.fasterxml.jackson.databind.JsonNode.class);
+            if (response.getBody() == null) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "The render service returned no measurements");
+            return response.getBody();
+        } catch (HttpStatusCodeException e) {
+            LOGGER.warning("Platform /internal/slides/measure responded " + e.getStatusCode());
+            if (e.getStatusCode().is4xxClientError()) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "This slide can't be measured.");
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "The render service failed. Please try again.");
+        } catch (RestClientException e) {
+            LOGGER.severe("Platform /internal/slides/measure unreachable: " + e.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "The render service is unavailable. Please try again.");
+        }
+    }
+
     /** A drawn structure: the PNG and the summary the renderer read from it (atom count, chain count, chain ids). */
     public record ProteinImage(byte[] png, Map<String, Object> info) {
     }
