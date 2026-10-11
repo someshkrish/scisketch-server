@@ -2,6 +2,7 @@ package com.scisketch.render.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.scisketch.render.modal.FileAsset;
 import com.scisketch.render.modal.RenderAssetKind;
 import com.scisketch.render.modal.RenderAssetStatus;
 import com.scisketch.render.modal.Sketch;
@@ -54,13 +55,16 @@ public class RenditionService {
 
     private final SketchRenderAssetRepository sketchRenderAssetRepository;
     private final FileService fileService;
+    private final SketchContent sketchContent;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final ObjectMapper canonicalMapper = new ObjectMapper()
             .configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
 
-    public RenditionService(SketchRenderAssetRepository sketchRenderAssetRepository, FileService fileService) {
+    public RenditionService(SketchRenderAssetRepository sketchRenderAssetRepository, FileService fileService,
+            SketchContent sketchContent) {
         this.sketchRenderAssetRepository = sketchRenderAssetRepository;
         this.fileService = fileService;
+        this.sketchContent = sketchContent;
     }
 
     /** Outcome of one slide sync, for logging, tests and the (later) render job. */
@@ -168,18 +172,19 @@ public class RenditionService {
     }
 
     /**
-     * Makes sure an illustration has slide rows even if it was last saved before this feature
-     * existed: when it has none, they are built from its stored scene graph. Idempotent and cheap
-     * (one count) once rows exist. Used lazily by the slide-list endpoint so old illustrations
-     * work without waiting for their next save.
+     * Makes sure an illustration has slide rows: a copy made from a template gets a scene-graph
+     * file but no slide rows until its first save, so when it has none they are built from its
+     * stored scene graph. Idempotent and cheap (one count) once rows exist. Used lazily by the
+     * slide-list endpoint so such an illustration works without waiting for its first save.
      */
     @Transactional
     public void ensureSlideRows(Sketch sketch) {
-        if (sketch.getFile() == null
+        FileAsset document = sketchContent.live(sketch).orElse(null);
+        if (document == null
                 || sketchRenderAssetRepository.countBySketch_IdAndKind(sketch.getId(), RenderAssetKind.SLIDE) > 0) {
             return;
         }
-        try (InputStream in = fileService.download(sketch.getFile().getId())) {
+        try (InputStream in = fileService.download(document.getId())) {
             @SuppressWarnings("unchecked")
             Map<String, Object> sceneGraph = objectMapper.readValue(new String(in.readAllBytes(), StandardCharsets.UTF_8), Map.class);
             syncSlides(sketch, sceneGraph);

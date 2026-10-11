@@ -15,11 +15,13 @@ import java.util.Set;
  */
 public class ApiTokenAuthentication extends UsernamePasswordAuthenticationToken {
     private final String tokenId;
+    private final String tokenName;
     private final Set<String> scopes;
 
-    public ApiTokenAuthentication(String userId, String tokenId, Set<String> scopes) {
+    public ApiTokenAuthentication(String userId, String tokenId, String tokenName, Set<String> scopes) {
         super(userId, null, authoritiesFor(scopes));
         this.tokenId = tokenId;
+        this.tokenName = tokenName;
         this.scopes = Collections.unmodifiableSet(scopes);
     }
 
@@ -31,6 +33,8 @@ public class ApiTokenAuthentication extends UsernamePasswordAuthenticationToken 
     }
 
     public String getTokenId() { return tokenId; }
+
+    public String getTokenName() { return tokenName; }
 
     public Set<String> getScopes() { return scopes; }
 }

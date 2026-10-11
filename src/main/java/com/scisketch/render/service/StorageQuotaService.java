@@ -18,14 +18,13 @@ import java.util.List;
  * tens of MB), and can be reused by other paths later. It does not change upload behaviour.</p>
  *
  * <p>Usage is the same figure the License page shows: files created in the workspace
- * ({@code files.org_id}), excluding the categories that never count (exports, published-template
- * copies, system renditions). Org staff ({@link Entitlement#unlimited()}) are never limited.</p>
+ * ({@code files.org_id}), excluding the categories that never count ({@link FileCategory#countsTowardUsage}).
+ * Org staff ({@link Entitlement#unlimited()}) are never limited.</p>
  */
 @Service
 public class StorageQuotaService {
 
-    static final List<FileCategory> EXCLUDED_CATEGORIES =
-            List.of(FileCategory.EXPORT, FileCategory.PUBLISHED_TEMPLATE, FileCategory.RENDITION);
+    static final List<FileCategory> EXCLUDED_CATEGORIES = FileCategory.notCountedTowardUsage();
     private static final double MB_PER_GB = 1024.0;
 
     private final FileAssetRepository fileAssetRepository;

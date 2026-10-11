@@ -24,7 +24,9 @@ import com.scisketch.render.service.CurrentOrgResolver;
 import com.scisketch.render.service.FileService;
 import com.scisketch.render.service.RenditionRenderService;
 import com.scisketch.render.service.RenditionService;
+import com.scisketch.render.service.RevisionService;
 import com.scisketch.render.service.SceneGraphImageInliner;
+import com.scisketch.render.service.SketchContent;
 import com.scisketch.render.service.SketchFileRefService;
 import com.scisketch.render.service.ThumbnailRenderService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -70,6 +72,8 @@ public class SketchController {
     private final PublishedSketchRepository publishedSketchRepository;
     private final SketchRenderAssetRepository sketchRenderAssetRepository;
     private final FileService fileService;
+    private final SketchContent sketchContent;
+    private final RevisionService revisionService;
     private final SketchFileRefService sketchFileRefService;
     private final RenditionService renditionService;
     private final RenditionRenderService renditionRenderService;
@@ -90,6 +94,8 @@ public class SketchController {
                             PublishedSketchRepository publishedSketchRepository,
                             SketchRenderAssetRepository sketchRenderAssetRepository,
                             FileService fileService,
+                            SketchContent sketchContent,
+                            RevisionService revisionService,
                             SketchFileRefService sketchFileRefService,
                             RenditionService renditionService,
                             RenditionRenderService renditionRenderService,
@@ -108,6 +114,8 @@ public class SketchController {
         this.publishedSketchRepository = publishedSketchRepository;
         this.sketchRenderAssetRepository = sketchRenderAssetRepository;
         this.fileService = fileService;
+        this.sketchContent = sketchContent;
+        this.revisionService = revisionService;
         this.sketchFileRefService = sketchFileRefService;
         this.renditionService = renditionService;
         this.renditionRenderService = renditionRenderService;
@@ -352,7 +360,10 @@ public class SketchController {
             // unreadable to a viewer until the next save rebuilds it.
             if (parsedSceneGraph != null) {
                 try {
-                    SketchFileRefService.SyncResult refs = sketchFileRefService.syncRefs(id, userId, parsedSceneGraph);
+                    Object finalDocument = revisionService.finalDocument(id);
+                    SketchFileRefService.SyncResult refs = finalDocument == null
+                            ? sketchFileRefService.syncRefs(id, userId, parsedSceneGraph)
+                            : sketchFileRefService.syncRefs(id, userId, List.of(parsedSceneGraph, finalDocument));
                     if (refs.added() > 0 || refs.removed() > 0 || refs.skipped() > 0) {
                         LOGGER.info("File refs for sketch " + id + ": +" + refs.added() + " -" + refs.removed()
                                 + " skipped " + refs.skipped() + " of " + refs.total() + " candidates");
@@ -397,13 +408,14 @@ public class SketchController {
         try {
             Sketch sketch = resolveSketchForAccess(id, userId, AccessLevel.VIEW);
 
-            if (sketch.getFile() == null) {
+            FileAsset document = sketchContent.forReader(sketch, userId).orElse(null);
+            if (document == null) {
                 return ResponseEntity.ok()
                         .contentType(MediaType.APPLICATION_JSON)
                         .body("{}");
             }
 
-            InputStream stream = fileService.download(sketch.getFile().getId());
+            InputStream stream = fileService.download(document.getId());
             return ResponseEntity.ok()
                     .header(HttpHeaders.CONTENT_DISPOSITION,
                             "inline; filename=\"scenegraph.json\"")
@@ -484,6 +496,8 @@ public class SketchController {
             // sketch_render_assets rows cascade-delete with the sketch (DB level), but the preview
             // files they point at do not -- capture their ids now, delete the files after step 2.
             List<String> previewFileIds = sketchRenderAssetRepository.findLowFileIdsBySketchId(id);
+            // Same for revision snapshots (any user's): the rows cascade, the files do not.
+            List<String> revisionFileIds = revisionService.snapshotFileIds(id);
             // sketch_file_refs rows also cascade-delete with the sketch; nothing to do for them here.
 
             // 1. Rows pointing at the sketch.
@@ -502,6 +516,9 @@ public class SketchController {
             fileService.delete(thumbnailFileId);
             for (String previewFileId : previewFileIds) {
                 fileService.delete(previewFileId);
+            }
+            for (String revisionFileId : revisionFileIds) {
+                fileService.delete(revisionFileId);
             }
 
             return ResponseEntity.ok(Map.of("message", "Sketch deleted successfully", "id", id));

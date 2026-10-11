@@ -168,7 +168,7 @@ public class ImportPickerController {
         renditionService.ensureSlideRows(sketch);
         Pageable pageable = PageRequest.of(Math.max(0, page), clampSize(size));
         Page<SketchRenderAsset> assets = sketchRenderAssetRepository.findBySketch_IdAndKindOrderByPositionAsc(id, RenderAssetKind.SLIDE, pageable);
-        // Slides shown without a preview (an illustration saved before previews existed, or a render that
+        // Slides shown without a preview (rows just built for a template copy, or a render that
         // failed): ask for them to be rendered in the background. Coalesced, so repeated polling is cheap.
         if (assets.getContent().stream().anyMatch(a -> a.getLowFile() == null)) {
             renditionRenderService.enqueue(id);

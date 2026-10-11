@@ -13,7 +13,7 @@ class GraphGuideMcpToolsTest {
     @SuppressWarnings("unchecked")
     private Map<String, Object> call(String json) throws Exception {
         McpTool tool = tools.tools().get(0);
-        return (Map<String, Object>) tool.handler().call("u1", ToolArgs.parse(tool.args(), new ObjectMapper().readTree(json)));
+        return (Map<String, Object>) tool.handler().call(new McpCaller("u1", "tok1", "test key"), ToolArgs.parse(tool.args(), new ObjectMapper().readTree(json)));
     }
 
     @Test

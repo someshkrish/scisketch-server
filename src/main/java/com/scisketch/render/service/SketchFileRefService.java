@@ -93,7 +93,19 @@ public class SketchFileRefService {
      */
     @Transactional
     public SyncResult syncRefs(String sketchId, String savingUserId, Object sceneGraph) {
-        Set<String> candidates = extractCandidateIds(sceneGraph);
+        return syncRefs(sketchId, savingUserId, List.of(sceneGraph));
+    }
+
+    /**
+     * Same, for a sketch that must keep several documents' files readable at once: its working document and
+     * its final revision (the one viewers load). A file is referenced if ANY of the given scene graphs uses it.
+     */
+    @Transactional
+    public SyncResult syncRefs(String sketchId, String savingUserId, List<Object> sceneGraphs) {
+        Set<String> candidates = new LinkedHashSet<>();
+        for (Object sceneGraph : sceneGraphs) {
+            candidates.addAll(extractCandidateIds(sceneGraph));
+        }
         Set<String> existing = new HashSet<>(sketchFileRefRepository.findFileIdsBySketchId(sketchId));
 
         // Still-present, already-recorded references: kept untouched.
@@ -135,28 +147,6 @@ public class SketchFileRefService {
     /** How many sketches reference this file — backs the "used in N sketches" guard before deleting an upload. */
     public long usageCount(String fileId) {
         return sketchFileRefRepository.countByFileId(fileId);
-    }
-
-    /**
-     * One-off rebuild for a sketch saved before this feature existed: reads its stored scene graph
-     * and syncs it as the sketch's owner. Files the owner cannot read (for example images copied
-     * in from another user's sketch long ago) are skipped, exactly as they would be on a save.
-     *
-     * @return the sync result, or {@code null} if the sketch has no stored scene graph or it is unreadable
-     */
-    @Transactional
-    public SyncResult backfillSketch(Sketch sketch) {
-        if (sketch.getFile() == null) {
-            return null;
-        }
-        try (InputStream in = fileService.download(sketch.getFile().getId())) {
-            String json = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-            Object parsed = objectMapper.readValue(json, Object.class);
-            return syncRefs(sketch.getId(), sketch.getOwner().getId(), parsed);
-        } catch (Exception e) {
-            LOGGER.warning("Could not backfill file references for sketch " + sketch.getId() + ": " + e.getMessage());
-            return null;
-        }
     }
 
     /**

@@ -35,7 +35,7 @@ public class GraphGuideMcpTools implements McpToolProvider {
                         + String.join(", ", guide.sections().keySet()) + ".",
                 "graph:read",
                 List.of(ToolArg.enumOf("section", "Which part to return (default all)", "all", ids.toArray(new String[0]))),
-                (userId, a) -> {
+                (caller, a) -> {
                     String wanted = a.str("section");
                     Map<String, Object> out = new LinkedHashMap<>();
                     out.put("guideVersion", guide.version());

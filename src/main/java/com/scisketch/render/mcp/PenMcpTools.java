@@ -18,7 +18,7 @@ import java.util.Map;
  * curves, blobs, organelles, cells, arrows with curved shafts, icons, outlines, hand-drawn style figures.
  *
  * <p>Geometry is {@link PenPaths} (a port of the editor's {@code PathGeometry.js}); the edit goes through {@link SketchEditor}
- * (revision check, per-sketch lock, saved via the normal scene-graph save), all-or-nothing.</p>
+ * (etag check, per-sketch lock, saved via the normal scene-graph save), all-or-nothing.</p>
  */
 @Component
 public class PenMcpTools implements McpToolProvider {
@@ -30,8 +30,8 @@ public class PenMcpTools implements McpToolProvider {
     private static final int MAX_NEW_NODES = 120;
 
     private static final ToolArg SKETCH_ID = ToolArg.id("sketchId", "The illustration", true);
-    private static final ToolArg REVISION = ToolArg.requiredString("revision",
-            "The `revision` from your latest get_sketch_outline / list_nodes / edit result.", 32);
+    private static final ToolArg ETAG = ToolArg.requiredString("etag",
+            "The `etag` from your latest get_sketch_outline / list_nodes / edit result.", 32);
     private static final ToolArg SLIDE_ID = ToolArg.id("slideId", "The slide to draw on (default: the first slide)", false);
 
     private static final List<ToolArg> POINT = List.of(
@@ -79,10 +79,10 @@ public class PenMcpTools implements McpToolProvider {
                         + "Check the result with render_slide and refine. To change a drawn stroke's colours use update_nodes; to change its shape draw it again "
                         + "and remove the old one. " + EDITOR_NOTE,
                 "sketch:write", false,
-                List.of(SKETCH_ID, REVISION, SLIDE_ID,
+                List.of(SKETCH_ID, ETAG, SLIDE_ID,
                         ToolArg.objectList("paths", "The strokes to draw", 1, SceneOps.MAX_BATCH, PATH),
                         ToolArg.enumOf("group", "yes: put everything drawn in this call into one group so it moves as a unit (default no)", "no", "yes", "no")),
-                (userId, a) -> draw(userId, a)));
+                (caller, a) -> draw(caller.userId(), a)));
     }
 
     private Object draw(String userId, ToolArgs a) {
@@ -102,7 +102,7 @@ public class PenMcpTools implements McpToolProvider {
             throw new McpToolException("That is " + contours.size() + " strokes; draw at most " + MAX_NEW_NODES + " per call.");
         }
 
-        SketchEditor.EditResult r = editor.edit(userId, a.str("sketchId"), a.str("revision"), (doc, poster) -> {
+        SketchEditor.EditResult r = editor.edit(userId, a.str("sketchId"), a.str("etag"), (doc, poster) -> {
             if (poster) throw new McpToolException("Posters have no pen tool; draw on an illustration slide and import it onto the poster with add_poster_image.");
             SceneOps.bootstrapIllustration(doc);
             ObjectNode graph = SceneOps.graphFor(doc, false, a.str("slideId"));
@@ -131,7 +131,7 @@ public class PenMcpTools implements McpToolProvider {
             return out;
         });
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("revision", r.revision());
+        out.put("etag", r.etag());
         @SuppressWarnings("unchecked") Map<String, Object> result = (Map<String, Object>) r.result();
         out.putAll(result);
         out.put("saved", true);

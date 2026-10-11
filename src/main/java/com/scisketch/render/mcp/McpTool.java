@@ -24,7 +24,7 @@ public record McpTool(
     @FunctionalInterface
     public interface Handler {
         /** Returns any JSON-serialisable value. Throw {@link McpToolException} for a user-facing failure. */
-        Object call(String userId, ToolArgs args) throws Exception;
+        Object call(McpCaller caller, ToolArgs args) throws Exception;
     }
 
     public static McpTool readOnly(String name, String title, String description, String scope,

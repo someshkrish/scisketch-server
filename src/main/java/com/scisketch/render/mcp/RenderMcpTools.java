@@ -17,6 +17,7 @@ import com.scisketch.render.repository.GraphRepository;
 import com.scisketch.render.service.FileService;
 import com.scisketch.render.service.PlatformRenderClient;
 import com.scisketch.render.service.SceneGraphImageInliner;
+import com.scisketch.render.service.SlideRenderPrep;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -44,6 +45,12 @@ import static com.scisketch.render.mcp.McpBounds.NOTE_UNTRUSTED;
 @Component
 public class RenderMcpTools implements McpToolProvider {
     private static final int MAX_ROWS = 20_000;
+    /** Shared by render_graph and add_image: what drawing a chart for a placement means. */
+    static final String PLACE_WIDTH_DESC = "Draw the chart for a slide placement this many slide pixels wide: the figure is made that size (px / 96 inches), so text keeps its real "
+            + "point size where it ends up (1 pt = 1.33 px; the default 10 pt ticks are 13 px). Without it the chart is drawn about 9 in wide and scaled down to wherever it is "
+            + "placed, which shrinks its text with it";
+    static final ToolArg SHOW_CHART_TITLE = ToolArg.enumOf("showChartTitle", "yes (default) draws the chart's title; no leaves it out (a slide usually has its own heading)", "yes", "yes", "no");
+
     private static final ToolArg DPI_GRAPH = ToolArg.integer("dpi", "Resolution: 72-200 (default 100)", 72, 200, 100);
 
     private final ObjectMapper mapper;
@@ -53,13 +60,14 @@ public class RenderMcpTools implements McpToolProvider {
     private final FileService fileService;
     private final PlatformRenderClient platform;
     private final SceneGraphImageInliner inliner;
+    private final SlideRenderPrep slidePrep;
     private final SketchEditor editor;
     private final AccessControlService access;
     private final TransactionTemplate tx;
     private final String bucket;
 
     public RenderMcpTools(ObjectMapper mapper, GraphController graphs, DatasetRepository datasets, GraphRepository graphRepository,
-            FileService fileService, PlatformRenderClient platform, SceneGraphImageInliner inliner, SketchEditor editor,
+            FileService fileService, PlatformRenderClient platform, SceneGraphImageInliner inliner, SlideRenderPrep slidePrep, SketchEditor editor,
             AccessControlService access, TransactionTemplate tx, @Value("${s3.bucket:protein-assets}") String bucket) {
         this.mapper = mapper;
         this.graphs = graphs;
@@ -68,6 +76,7 @@ public class RenderMcpTools implements McpToolProvider {
         this.fileService = fileService;
         this.platform = platform;
         this.inliner = inliner;
+        this.slidePrep = slidePrep;
         this.editor = editor;
         this.access = access;
         this.tx = tx;
@@ -80,8 +89,13 @@ public class RenderMcpTools implements McpToolProvider {
                 McpTool.readOnly("render_graph", "See a graph",
                         "Draw a graph from its saved settings (chart type, columns, filters, style) and return the picture so you can look at it. "
                                 + "Use it to check that a graph shows what the user asked for. " + NOTE_UNTRUSTED,
-                        "graph:read", List.of(ToolArg.id("graphId", "The graph to draw", true), DPI_GRAPH),
-                        (userId, a) -> renderGraph(userId, a.str("graphId"), a.integer("dpi"))).asHeavy(),
+                        "graph:read", List.of(ToolArg.id("graphId", "The graph to draw", true), DPI_GRAPH,
+                                ToolArg.number("placeWidth", PLACE_WIDTH_DESC, 96, 4000, false),
+                                ToolArg.number("placeHeight", "With placeWidth: the height in slide pixels it will be placed at (default: the chart's own proportions)", 96, 4000, false),
+                                SHOW_CHART_TITLE),
+                        (caller, a) -> renderGraph(caller.userId(), a.str("graphId"), a.integer("dpi"),
+                                PlatformRenderClient.ChartFigure.forPlacement(a.has("placeWidth") ? a.number("placeWidth") : null,
+                                        a.has("placeHeight") ? a.number("placeHeight") : null, !"no".equals(a.str("showChartTitle"))))).asHeavy(),
 
                 McpTool.readOnly("render_slide", "See an illustration slide",
                         "Draw one slide of an illustration and return the picture so you can check your own edits (layout, overlaps, text that "
@@ -90,7 +104,7 @@ public class RenderMcpTools implements McpToolProvider {
                         List.of(ToolArg.id("sketchId", "The illustration", true),
                                 ToolArg.id("slideId", "The slide (default: the first)", false),
                                 ToolArg.integer("dpi", "Resolution: 48-192 (96 = the slide's own pixel size)", 48, 192, 96)),
-                        (userId, a) -> renderSlide(userId, a.str("sketchId"), a.str("slideId"), a.integer("dpi"))).asHeavy(),
+                        (caller, a) -> renderSlide(caller.userId(), a.str("sketchId"), a.str("slideId"), a.integer("dpi"))).asHeavy(),
 
                 McpTool.readOnly("render_poster", "See a poster",
                         "Draw the whole poster (title banner, sections, text, images, as laid out in the poster editor) and return the picture, "
@@ -99,7 +113,7 @@ public class RenderMcpTools implements McpToolProvider {
                         "sketch:read",
                         List.of(ToolArg.id("sketchId", "The poster", true),
                                 ToolArg.integer("maxSide", "Size in pixels of the picture's longest side: 600-2000 (default 1400)", 600, 2000, 1400)),
-                        (userId, a) -> renderPoster(userId, a.str("sketchId"), a.integer("maxSide"))).asHeavy(),
+                        (caller, a) -> renderPoster(caller.userId(), a.str("sketchId"), a.integer("maxSide"))).asHeavy(),
 
                 McpTool.write("save_graph_preview", "Draw a graph and store it as its preview",
                         "Draw a graph (as render_graph does) and store the picture as the graph's preview image, so it shows in the sketch and in "
@@ -107,7 +121,7 @@ public class RenderMcpTools implements McpToolProvider {
                                 + "because other sketches may use it.",
                         "graph:write", true,
                         List.of(ToolArg.id("graphId", "The graph", true), DPI_GRAPH),
-                        (userId, a) -> savePreview(userId, a.str("graphId"), a.integer("dpi"))).asHeavy());
+                        (caller, a) -> savePreview(caller.userId(), a.str("graphId"), a.integer("dpi"))).asHeavy());
     }
 
     // ---- graph ---------------------------------------------------------------------------------------
@@ -120,8 +134,12 @@ public class RenderMcpTools implements McpToolProvider {
     }
 
     private Rendered draw(String userId, String graphId, int dpi) {
+        return draw(userId, graphId, dpi, null);
+    }
+
+    private Rendered draw(String userId, String graphId, int dpi, PlatformRenderClient.ChartFigure figure) {
         GraphDraw d = prepare(userId, graphId);
-        byte[] png = platform.renderChart(d.chartType(), d.body(), dpi);
+        byte[] png = figure == null ? platform.renderChart(d.chartType(), d.body(), dpi) : platform.renderChart(d.chartType(), d.body(), dpi, figure);
         Graph graph = graphRepository.findById(graphId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Graph not found"));
         return new Rendered(png, graph, d.name(), d.type(), d.rows());
     }
@@ -156,9 +174,12 @@ public class RenderMcpTools implements McpToolProvider {
         return new GraphDraw(request.chartType(), body, g.path("name").asText(), type, rows.size());
     }
 
-    private Object renderGraph(String userId, String graphId, int dpi) {
-        Rendered r = draw(userId, graphId, dpi);
-        return new McpImage(r.png(), "Graph \"" + McpBounds.clip(r.name(), 80) + "\" (" + r.chartType() + "), drawn from " + r.rows() + " data rows at " + dpi + " dpi.");
+    private Object renderGraph(String userId, String graphId, int dpi, PlatformRenderClient.ChartFigure figure) {
+        Rendered r = draw(userId, graphId, dpi, figure);
+        String fit = figure == null ? "" : figure.widthIn() == null ? ", title " + (figure.showTitle() ? "shown" : "left out")
+                : " for a placement " + Math.round(figure.widthIn() * 96) + (figure.heightIn() == null ? " px wide" : "x" + Math.round(figure.heightIn() * 96) + " px")
+                        + (figure.showTitle() ? "" : ", title left out");
+        return new McpImage(r.png(), "Graph \"" + McpBounds.clip(r.name(), 80) + "\" (" + r.chartType() + "), drawn from " + r.rows() + " data rows at " + dpi + " dpi" + fit + ".");
     }
 
     private Object savePreview(String userId, String graphId, int dpi) {
@@ -247,27 +268,14 @@ public class RenderMcpTools implements McpToolProvider {
     record PreparedSlide(Map<String, Object> document, String slideId, String title, String sketchName, JsonNode layer) {
     }
 
-    @SuppressWarnings("unchecked")
     PreparedSlide prepareSlide(String userId, String sketchId, String slideId) {
         SketchEditor.Snapshot snap = editor.read(userId, sketchId);   // VIEW check + parsed content
         if (snap.poster()) throw new McpToolException("This is a poster; use render_poster to draw it.");
         JsonNode layers = snap.doc().path("layers");
         if (!layers.isArray() || layers.isEmpty()) throw new McpToolException("This illustration has no content yet, so there is nothing to draw.");
-
-        JsonNode layer = null;
-        for (JsonNode l : layers) {
-            if (slideId == null || slideId.equals(l.path("id").asText())) {
-                layer = l;
-                break;
-            }
-        }
-        if (layer == null) throw new McpToolException("Slide not found. Use get_sketch_outline to see the slide ids.");
-        String id = layer.path("id").asText();
-
-        Map<String, Object> oneSlide = mapper.convertValue(snap.doc(), new TypeReference<LinkedHashMap<String, Object>>() { });
-        oneSlide.put("layers", new ArrayList<>(List.of(mapper.convertValue(layer, Map.class))));
-        inliner.inline(oneSlide, userId);   // fresh throwaway copy; resolves the user's own uploaded images for the renderer
-        return new PreparedSlide(oneSlide, id, layer.path("title").asText(id), snap.name(), layer);
+        SlideRenderPrep.Prepared slide = slidePrep.prepare(snap.doc(), userId, slideId, null);
+        if (slide == null) throw new McpToolException("Slide not found. Use get_sketch_outline to see the slide ids.");
+        return new PreparedSlide(slide.document(), slide.slideId(), slide.title(), snap.name(), slide.layer());
     }
 
     private Object renderSlide(String userId, String sketchId, String slideId, int dpi) {

@@ -6,7 +6,7 @@ Spring Boot backend for SciSketch — a scientific illustration and protein visu
 
 ## Database ER Diagram
 
-> **Tables** (42): `users`, `password_credentials`, `user_identities`, `revoked_tokens`, `user_session_state`, `user_preferences`, `organizations`, `org_memberships`, `org_staff`, `org_invite_codes`, `org_join_requests`, `notifications`, `files`, `folders`, `folder_shares`, `sketch_shares`, `resource_share_links`, `sketches`, `sketch_meta`, `sketch_file_refs`, `sketch_render_assets`, `published_sketches`, `published_sketch_meta`, `published_sketch_metrics`, `user_published_sketches_mapping`, `datasets`, `sub_datasets`, `sheet_column_types`, `graphs`, `graph_configs`, `graph_filters`, `graph_style_overrides`, `analyses`, `protein_recent`, `icons`, `icon_categories`, `icon_subcategories`, `icon_tags`, `icon_parts`, `export_jobs`, `cloud_storage_connections`, `cloud_export_targets`
+> **Tables** (44): `users`, `password_credentials`, `user_identities`, `revoked_tokens`, `user_session_state`, `user_preferences`, `organizations`, `org_memberships`, `org_staff`, `org_invite_codes`, `org_join_requests`, `notifications`, `files`, `folders`, `folder_shares`, `sketch_shares`, `resource_share_links`, `sketches`, `sketch_meta`, `sketch_file_refs`, `sketch_revisions`, `sketch_revision_base`, `sketch_render_assets`, `published_sketches`, `published_sketch_meta`, `published_sketch_metrics`, `user_published_sketches_mapping`, `datasets`, `sub_datasets`, `sheet_column_types`, `graphs`, `graph_configs`, `graph_filters`, `graph_style_overrides`, `analyses`, `protein_recent`, `icons`, `icon_categories`, `icon_subcategories`, `icon_tags`, `icon_parts`, `export_jobs`, `cloud_storage_connections`, `cloud_export_targets`
 > **Enums** (stored as strings via `@Enumerated(EnumType.STRING)`): `AuthProvider`, `ProcessingStatus`, `SourceType`, `SharePermission`, `MembershipRole`, `MembershipStatus`, `JoinRequestStatus`, `NotificationType`, `FileCategory`, `CloudProvider`
 >
 > Flyway owns schema creation/changes in **both** dev and prod (`src/main/resources/db/migration/`, `V1`–`V12`: `V1`–`V10` one file per domain below, `V11` adds `sketch_file_refs` and `sketch_render_assets`, `V12` adds lookup indexes for the file-access rules — no live environment existed yet when this was set up, so the schema was written clean from the start rather than as incremental patches). Hibernate is `ddl-auto=validate`-only everywhere, never `create`/`update`. Dev's `app.db-init-mode` only controls whether/how Flyway runs on a given local startup — `cold` drops the schema and replays every migration from scratch, `warm` (the default) skips Flyway entirely and just boots against whatever schema is already there; see `JpaConfig`. See "Adding a schema change" below for how a new table or column ships incrementally from here on. The diagram below reflects the actual current schema, grouped by domain to stay readable; cross-domain relationships are called out under each group and in "Cross-domain relationships" at the end.
@@ -313,6 +313,27 @@ erDiagram
         DATETIME          updated_at         "NOT NULL"
     }
 
+    sketch_revisions {
+        VARCHAR(36)       id               PK "UUID"
+        VARCHAR(36)       sketch_id        FK "→ sketches.id, NOT NULL, ON DELETE CASCADE"
+        VARCHAR(36)       user_id          FK "→ users.id, NOT NULL — revisions are private to this user"
+        VARCHAR(36)       parent_id        FK "→ sketch_revisions.id, nullable — the revision this one was based on"
+        VARCHAR(80)       name             "NOT NULL"
+        VARCHAR(36)       file_id          FK "→ files.id (category REVISION), NOT NULL"
+        VARCHAR(64)       content_hash     "NOT NULL"
+        INT               slide_count      "NOT NULL"
+        VARCHAR(8)        source           "UI | MCP"
+        VARCHAR(120)      source_label     "API key name for MCP"
+        BOOLEAN           is_final         "at most one per sketch"
+        DATETIME          created_at       "NOT NULL"
+    }
+
+    sketch_revision_base {
+        VARCHAR(36)       sketch_id    PK,FK "→ sketches.id"
+        VARCHAR(36)       user_id      PK,FK "→ users.id"
+        VARCHAR(36)       revision_id  FK "→ sketch_revisions.id, nullable — what the working copy derives from"
+    }
+
     published_sketch_meta {
         VARCHAR(36)       id                    PK "UUID"
         VARCHAR(36)       published_sketch_id   FK "→ published_sketches.id, NOT NULL (1:1)"
@@ -340,6 +361,9 @@ erDiagram
     organizations ||--o{ sketches                    : "workspace of (optional)"
     folders ||--o{ sketches                          : "contains many (optional)"
     sketches ||--o{ sketch_meta                      : "has many (per-slide names)"
+    sketches ||--o{ sketch_revisions                 : "has many (per user)"
+    users    ||--o{ sketch_revisions                 : "saved by"
+    sketch_revisions ||--o{ sketch_revisions         : "based on (parent_id)"
     sketches ||--o{ published_sketches               : "published as (0..many)"
     published_sketches ||--|| published_sketch_meta    : "has one"
     published_sketches ||--|| published_sketch_metrics : "has one"
@@ -382,6 +406,7 @@ erDiagram
 ```
 
 - **`sketch_file_refs`** (`SketchFileRef`, composite key `SketchFileRefId`) answers "which stored files does this sketch's scene graph point at?". It is what lets people a sketch is shared with load the owner's images: `FileAccessService` allows a file when it is listed here for a sketch the caller can VIEW. Rebuilt on every scene-graph save by `SketchFileRefService` (every UUID-shaped token in the scene graph that is a real `files.id`; a new reference is only recorded when the saving user could already read the file). Unique per `(sketch_id, file_id)`; index on `file_id`. Both FKs cascade, so deleting a sketch or a file never fails on this table; "this upload is still used by N sketches" is a service-level check (`SketchFileRefService.usageCount`).
+- **`sketch_revisions`** (`SketchRevision`) / **`sketch_revision_base`** are user-saved, user-private snapshots of an illustration (all slides) with lineage: each revision's `parent_id` is the revision the user's working copy was based on when it was saved; restoring moves the base. The snapshot is a `files` row of category `REVISION` (counts toward storage, own row on the Storage page), served only by `RevisionController` (EDIT access, own revisions only). `RevisionService` owns the rules (cap 100 per user per sketch, quota check, delete re-points children to the parent, the final revision can't be deleted); `SketchController.deleteSketch` deletes the snapshot files because the rows cascade but the files do not. Migration `V14`.
 - **`sketch_render_assets`** (`SketchRenderAsset`) holds one low-resolution preview per slide or graph for the paginated pickers. Separate from `sketch_meta` because that table is deleted and re-inserted on every save. Unique `(sketch_id, kind, item_id)`. `low_file_id` is a `RENDITION` (system storage) file; deleting a sketch cascades the rows and `SketchController.deleteSketch` deletes the now-orphaned preview files. Schema and delete path ship first; the job that fills it is a later step.
 
 ### 6. Datasets, Graphs & Analyses

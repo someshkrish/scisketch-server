@@ -57,9 +57,8 @@ import java.util.UUID;
  * built: name/category now live in the {@code icons} table, not the key
  * (which is now opaque, {@link IconKeyCodec#buildOpaqueKey}). This is why
  * {@code PATCH} (rename/recategorise) is now a pure column update — no S3
- * move — where 3g's version had to copy the object to a new key. Any icon
- * published before 11b has no {@code Icon} row; {@code list()} falls back
- * to {@link IconKeyCodec#parseLegacyPath} for those rather than erroring.
+ * move — where 3g's version had to copy the object to a new key. Every
+ * published icon has exactly one {@code Icon} row.
  * </p>
  */
 @RestController
@@ -170,22 +169,19 @@ public class AdminIconController {
     // an edited version from the admin editor) — same fileId, same key, so
     // no second `files` row.
     // Phase 11g — the invariant fix: option C only works if republish
-    // re-indexes parts. Before this, PUT never touched icon_parts at all,
-    // so every derived row silently went stale on republish — option C's
-    // "cannot drift from the artwork" promise didn't actually hold. A
-    // legacy icon with no Icon row is a no-op here, not a 404: replace()
-    // must keep working for it, as it did before this phase.
+    // re-indexes parts, otherwise derived icon_parts rows go stale and
+    // drift from the artwork.
     @Transactional
     @PutMapping("/{fileId}")
     public ResponseEntity<?> replace(@PathVariable String fileId, @RequestParam("file") MultipartFile file) {
         try {
+            Icon icon = iconRepository.findByFile_Id(fileId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Icon not found"));
             byte[] bytes = file.getBytes();
             FileAsset updated = fileService.update(fileId, bytes, file.getContentType());
 
-            iconRepository.findByFile_Id(fileId).ifPresent(icon -> {
-                iconPartRepository.deleteByIcon_Id(icon.getId());
-                indexAndSaveParts(icon, bytes);
-            });
+            iconPartRepository.deleteByIcon_Id(icon.getId());
+            indexAndSaveParts(icon, bytes);
 
             return ResponseEntity.ok(toDtoForFile(updated));
         } catch (ResponseStatusException e) {
@@ -199,9 +195,6 @@ public class AdminIconController {
     // Renames/recategorises — Phase 11b makes this a pure column update on
     // the icons row; the S3 key is opaque and untouched (unlike 3g's
     // key-encoded version, which had to copy the object to a new key).
-    // Only icons with an Icon row (11b onward) can be renamed this way; a
-    // legacy key-encoded icon has none yet — republishing supersedes it
-    // rather than renaming in place, which is out of scope here.
     // Phase 11c — `tags` is a full replace, same as every other field here:
     // the form always submits its complete current state, so a missing/
     // empty `tags` list means "no secondary tags," not "leave unchanged."
@@ -262,9 +255,11 @@ public class AdminIconController {
     }
 
     private Map<String, Object> toDtoForFile(FileAsset file) {
-        Icon icon = iconRepository.findByFile_Id(file.getId()).orElse(null);
-        List<IconTag> tags = icon == null ? List.of() : iconTagRepository.findByIcon_Id(icon.getId());
-        List<IconPart> parts = icon == null ? List.of() : iconPartRepository.findByIcon_IdOrderBySortOrderAsc(icon.getId());
+        // Every ICON file is created together with its Icon row (AdminIconController.upload).
+        Icon icon = iconRepository.findByFile_Id(file.getId())
+                .orElseThrow(() -> new IllegalStateException("Icon file " + file.getId() + " has no icons row"));
+        List<IconTag> tags = iconTagRepository.findByIcon_Id(icon.getId());
+        List<IconPart> parts = iconPartRepository.findByIcon_IdOrderBySortOrderAsc(icon.getId());
         return IconKeyCodec.toDto(file, icon, tags, parts);
     }
 

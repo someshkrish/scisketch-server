@@ -11,7 +11,7 @@ import java.util.Map;
 
 /**
  * Poster layout tools: add and remove sections, and add text inside them. The grid maths is the poster editor's own
- * {@code PosterLayoutService}; the edit goes through {@link SketchEditor} (revision check, per-sketch lock, saved via the
+ * {@code PosterLayoutService}; the edit goes through {@link SketchEditor} (etag check, per-sketch lock, saved via the
  * normal scene-graph save). Existing text (headers, body text) is changed with {@code update_nodes}.
  */
 @Component
@@ -19,8 +19,8 @@ public class PosterMcpTools implements McpToolProvider {
     private static final String EDITOR_NOTE = "Saved straight to the poster; if the user has it open in the editor their next autosave can overwrite it, "
             + "so ask them to close or reload it first.";
     private static final ToolArg SKETCH_ID = ToolArg.id("sketchId", "The poster", true);
-    private static final ToolArg REVISION = ToolArg.requiredString("revision",
-            "The `revision` from your latest get_sketch_outline / list_nodes / edit result.", 32);
+    private static final ToolArg ETAG = ToolArg.requiredString("etag",
+            "The `etag` from your latest get_sketch_outline / list_nodes / edit result.", 32);
 
     private final SketchEditor editor;
     private final PosterOps posters;
@@ -40,12 +40,12 @@ public class PosterMcpTools implements McpToolProvider {
                                 + "banner always goes on top and a poster has only one. Works on a brand-new blank poster. Set the header text with `header`; "
                                 + "fill the section with add_poster_text. " + EDITOR_NOTE,
                         "sketch:write", false,
-                        List.of(SKETCH_ID, REVISION,
+                        List.of(SKETCH_ID, ETAG,
                                 ToolArg.enumOf("kind", "section (default) or the title banner", "section", "section", "title"),
                                 ToolArg.string("header", "The section's header text (default HEADER); ignored for the title banner", 120),
                                 ToolArg.enumOf("placement", "Where the new section goes", "bottom", "bottom", "right", "top", "left"),
                                 ToolArg.id("nextTo", "Split this existing section instead of adding a band at the canvas edge", false)),
-                        (userId, a) -> run(userId, a, (doc) -> {
+                        (caller, a) -> run(caller.userId(), a, (doc) -> {
                             String header = a.has("header") ? a.str("header") : null;
                             return posters.addSection(doc, a.str("kind"), header, a.str("placement"), a.has("nextTo") ? a.str("nextTo") : null);
                         })),
@@ -56,11 +56,11 @@ public class PosterMcpTools implements McpToolProvider {
                                 + "update_nodes. Default sizes (30 px text, 24 px caption) are the editor's and look small on the 4608 px wide poster: check " +
                                 "with render_poster and raise fontSize with update_nodes. " + EDITOR_NOTE,
                         "sketch:write", false,
-                        List.of(SKETCH_ID, REVISION,
+                        List.of(SKETCH_ID, ETAG,
                                 ToolArg.id("sectionId", "The section (or title banner) to add to, from list_nodes", true),
                                 ToolArg.requiredText("text", "The text, up to 4000 characters", 4000),
                                 ToolArg.enumOf("kind", "text (default) or caption", "text", "text", "caption")),
-                        (userId, a) -> run(userId, a, (doc) -> posters.addText(doc, a.str("sectionId"), a.str("kind"), a.str("text")))),
+                        (caller, a) -> run(caller.userId(), a, (doc) -> posters.addText(doc, a.str("sectionId"), a.str("kind"), a.str("text")))),
 
                 McpTool.write("style_poster", "Change a poster's theme, colours and spacing",
                         "Restyle the whole poster in one call, like the editor's Poster settings: a colour `theme` (" + String.join(", ", PosterOps.THEME_NAMES)
@@ -68,8 +68,8 @@ public class PosterMcpTools implements McpToolProvider {
                                 + "`headerHeight`, in inches) and the background and padding behind every text block (`textBackground`, `textPadding`). The theme is applied "
                                 + "first, then your other fields override parts of it. Check the result with render_poster; change single nodes with style_poster_node. " + EDITOR_NOTE,
                         "sketch:write", true,
-                        withArgs(List.of(SKETCH_ID, REVISION), PosterOps.POSTER_STYLE_ARGS),
-                        (userId, a) -> run(userId, a, (doc) -> posters.stylePoster(doc, a))),
+                        withArgs(List.of(SKETCH_ID, ETAG), PosterOps.POSTER_STYLE_ARGS),
+                        (caller, a) -> run(caller.userId(), a, (doc) -> posters.stylePoster(doc, a))),
 
                 McpTool.write("style_poster_node", "Change the background or padding of poster nodes",
                         "Style individual poster nodes (up to " + SceneOps.MAX_BATCH + " per call, atomic), every setting the editor's side panel has: `background` of a section, title banner, header bar, "
@@ -79,8 +79,8 @@ public class PosterMcpTools implements McpToolProvider {
                                 + "(`imageScale`, `imageOffsetX`, `imageOffsetY`). Text wording and font styling (size, font, colour, bold, italic, underline, alignment, line spacing, "
                                 + "lists) are changed with update_nodes; sizes of sections and blocks with resize_poster_sections / resize_poster_blocks. " + EDITOR_NOTE,
                         "sketch:write", true,
-                        List.of(SKETCH_ID, REVISION, ToolArg.objectList("nodes", "The nodes to style, one entry each", 1, SceneOps.MAX_BATCH, PosterOps.NODE_STYLE_ITEM)),
-                        (userId, a) -> run(userId, a, (doc) -> {
+                        List.of(SKETCH_ID, ETAG, ToolArg.objectList("nodes", "The nodes to style, one entry each", 1, SceneOps.MAX_BATCH, PosterOps.NODE_STYLE_ITEM)),
+                        (caller, a) -> run(caller.userId(), a, (doc) -> {
                             List<String> styled = new java.util.ArrayList<>();
                             for (ToolArgs item : a.list("nodes")) styled.add(posters.styleNode(doc, item));
                             return Map.of("styled", styled);
@@ -92,25 +92,25 @@ public class PosterMcpTools implements McpToolProvider {
                                 + "a text block, a caption, or a picture (a caption attached to that picture goes with it). The layout closes up around the gap. "
                                 + "Needs the separate delete permission. " + EDITOR_NOTE,
                         "sketch:delete", true,
-                        List.of(SKETCH_ID, REVISION, ToolArg.id("nodeId", "The section, title banner, header, text block, caption or picture to remove, from list_nodes", true)),
-                        (userId, a) -> run(userId, a, (doc) -> posters.removeNode(doc, a.str("nodeId")))),
+                        List.of(SKETCH_ID, ETAG, ToolArg.id("nodeId", "The section, title banner, header, text block, caption or picture to remove, from list_nodes", true)),
+                        (caller, a) -> run(caller.userId(), a, (doc) -> posters.removeNode(doc, a.str("nodeId")))),
 
                 McpTool.write("add_poster_header", "Give a section a header bar again",
                         "Put a header bar (and its text) back on a section whose header was removed with remove_poster_node. A section normally comes with one. "
                                 + EDITOR_NOTE,
                         "sketch:write", false,
-                        List.of(SKETCH_ID, REVISION, ToolArg.id("sectionId", "The section to give a header to, from list_nodes", true),
+                        List.of(SKETCH_ID, ETAG, ToolArg.id("sectionId", "The section to give a header to, from list_nodes", true),
                                 ToolArg.string("header", "The header text (default HEADER)", 120)),
-                        (userId, a) -> run(userId, a, (doc) -> posters.addHeader(doc, a.str("sectionId"), a.has("header") ? a.str("header") : null))),
+                        (caller, a) -> run(caller.userId(), a, (doc) -> posters.addHeader(doc, a.str("sectionId"), a.has("header") ? a.str("header") : null))),
 
                 McpTool.write("attach_poster_caption", "Attach a caption to a picture",
                         "The editor's \"Add caption\" on a picture: the picture's own frame is split in half and the lower half becomes a caption tied to that picture "
                                 + "(it moves and is deleted with it). Unlike add_poster_text kind=caption, which takes an equal share of the section's height, this only "
                                 + "shares the picture's own space. Each picture can have one. Restyle it with update_nodes. " + EDITOR_NOTE,
                         "sketch:write", false,
-                        List.of(SKETCH_ID, REVISION, ToolArg.id("imageId", "The picture frame, from list_nodes", true),
+                        List.of(SKETCH_ID, ETAG, ToolArg.id("imageId", "The picture frame, from list_nodes", true),
                                 ToolArg.text("text", "The caption text, up to 4000 characters", 4000)),
-                        (userId, a) -> run(userId, a, (doc) -> posters.attachCaption(doc, a.str("imageId"), a.has("text") ? a.str("text") : ""))),
+                        (caller, a) -> run(caller.userId(), a, (doc) -> posters.attachCaption(doc, a.str("imageId"), a.has("text") ? a.str("text") : ""))),
 
                 McpTool.write("set_poster_canvas", "Set the poster's size, preset and canvas colour",
                         "The canvas bar under the editor. Give a `preset` (" + String.join(", ", PosterOps.CANVAS_PRESET_IDS) + "; the editor's Presets menu: portrait "
@@ -120,14 +120,14 @@ public class PosterMcpTools implements McpToolProvider {
                                 + "`backgroundColor` sets the canvas colour. Sections keep their proportions, but font sizes, padding and gaps are in pixels and do NOT scale: "
                                 + "set the size BEFORE styling text, and re-check with render_poster. " + EDITOR_NOTE,
                         "sketch:write", true,
-                        List.of(SKETCH_ID, REVISION,
+                        List.of(SKETCH_ID, ETAG,
                                 ToolArg.enumOf("preset", "A size from the editor's Presets menu", null, PosterOps.CANVAS_PRESET_IDS.toArray(new String[0])),
                                 ToolArg.number("width", "Custom width in `unit`", 0.01, 100000, false),
                                 ToolArg.number("height", "Custom height in `unit`", 0.01, 100000, false),
                                 ToolArg.enumOf("unit", "Unit for width/height (default in)", null, PosterOps.CANVAS_UNITS.toArray(new String[0])),
                                 ToolArg.enumOf("aspect", "Aspect ratio (width : height) to apply", null, PosterOps.ASPECT_IDS.toArray(new String[0])),
                                 ToolArg.color("backgroundColor", "Canvas colour")),
-                        (userId, a) -> run(userId, a, (doc) -> posters.setCanvas(doc, a))),
+                        (caller, a) -> run(caller.userId(), a, (doc) -> posters.setCanvas(doc, a))),
 
                 McpTool.write("resize_poster_sections", "Drag a divider between poster sections",
                         "Change how much of the poster a section takes by moving one of its edges, like dragging a resize handle in the editor. `edge` is the side of "
@@ -137,11 +137,11 @@ public class PosterMcpTools implements McpToolProvider {
                                 + "list_nodes and the result show every section's widthPct / heightPct. Use this to make a footer thin, a figure column wide, a title banner "
                                 + "taller. " + EDITOR_NOTE,
                         "sketch:write", true,
-                        List.of(SKETCH_ID, REVISION, ToolArg.id("sectionId", "The section (or title banner) whose edge moves, from list_nodes", true),
+                        List.of(SKETCH_ID, ETAG, ToolArg.id("sectionId", "The section (or title banner) whose edge moves, from list_nodes", true),
                                 ToolArg.requiredEnum("edge", "Which edge of that section moves", "left", "right", "top", "bottom"),
                                 ToolArg.number("toPct", "Make the section this % of the poster's width/height, 3-95", 3, 95, false),
                                 ToolArg.number("deltaPct", "Grow the section by this % of the poster's width/height (negative shrinks), -90 to 90", -90, 90, false)),
-                        (userId, a) -> run(userId, a, (doc) -> {
+                        (caller, a) -> run(caller.userId(), a, (doc) -> {
                             if (a.has("toPct") == a.has("deltaPct")) throw new McpToolException("Give exactly one of toPct or deltaPct.");
                             return posters.resizeSections(doc, a.str("sectionId"), a.str("edge"), a.has("toPct") ? a.number("toPct") : null,
                                     a.has("deltaPct") ? a.number("deltaPct") : null);
@@ -152,11 +152,11 @@ public class PosterMcpTools implements McpToolProvider {
                                 + "the section a relative `weight` to change that: weights 1, 3 give a quarter and three quarters; 1, 1, 1 restores equal thirds. Each block needs "
                                 + "at least 4%. Works on sections whose blocks form a simple top-to-bottom stack (the usual case). Block ids come from list_nodes. " + EDITOR_NOTE,
                         "sketch:write", true,
-                        List.of(SKETCH_ID, REVISION, ToolArg.id("sectionId", "The section (or title banner)", true),
+                        List.of(SKETCH_ID, ETAG, ToolArg.id("sectionId", "The section (or title banner)", true),
                                 ToolArg.objectList("blocks", "One entry for EVERY block in the section", 1, PosterOps.MAX_CONTENT_PER_SECTION,
                                         List.of(ToolArg.id("nodeId", "The block (text, caption or picture frame)", true),
                                                 ToolArg.number("weight", "Relative share of the section's height, 0.1-100", 0.1, 100, true)))),
-                        (userId, a) -> run(userId, a, (doc) -> posters.resizeBlocks(doc, a.str("sectionId"), a.list("blocks")))));
+                        (caller, a) -> run(caller.userId(), a, (doc) -> posters.resizeBlocks(doc, a.str("sectionId"), a.list("blocks")))));
     }
 
     private static List<ToolArg> withArgs(List<ToolArg> first, List<ToolArg> more) {
@@ -170,13 +170,13 @@ public class PosterMcpTools implements McpToolProvider {
     }
 
     private Object run(String userId, ToolArgs a, PosterEdit edit) {
-        SketchEditor.EditResult r = editor.edit(userId, a.str("sketchId"), a.str("revision"), (doc, poster) -> {
+        SketchEditor.EditResult r = editor.edit(userId, a.str("sketchId"), a.str("etag"), (doc, poster) -> {
             if (!poster) throw new McpToolException("This tool only works on posters; use add_shapes / update_nodes for illustrations.");
             posters.bootstrap(doc);
             return edit.apply(doc);
         });
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("revision", r.revision());
+        out.put("etag", r.etag());
         @SuppressWarnings("unchecked") Map<String, Object> result = (Map<String, Object>) r.result();
         out.putAll(result);
         out.put("saved", true);

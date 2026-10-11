@@ -91,6 +91,7 @@ public class McpController {
         McpProtocol.CallContext ctx = new McpProtocol.CallContext(
                 (String) token.getPrincipal(),
                 token.getTokenId(),
+                token.getTokenName(),
                 token.getScopes(),
                 detail -> request.setAttribute(ApiTokenAuthFilter.AUDIT_DETAIL_ATTR, detail));
         Optional<JsonNode> response = protocol.handle(message, ctx);

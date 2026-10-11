@@ -88,6 +88,7 @@ public class ImageImportService {
     private final SketchRepository sketchRepository;
     private final GraphRepository graphRepository;
     private final FileService fileService;
+    private final SketchContent sketchContent;
     private final SceneGraphImageInliner imageInliner;
     private final PlatformRenderClient platformRenderClient;
     private final EntitlementService entitlementService;
@@ -101,6 +102,7 @@ public class ImageImportService {
             SketchRepository sketchRepository,
             GraphRepository graphRepository,
             FileService fileService,
+            SketchContent sketchContent,
             SceneGraphImageInliner imageInliner,
             PlatformRenderClient platformRenderClient,
             EntitlementService entitlementService,
@@ -112,6 +114,7 @@ public class ImageImportService {
         this.sketchRepository = sketchRepository;
         this.graphRepository = graphRepository;
         this.fileService = fileService;
+        this.sketchContent = sketchContent;
         this.imageInliner = imageInliner;
         this.platformRenderClient = platformRenderClient;
         this.entitlementService = entitlementService;
@@ -149,12 +152,11 @@ public class ImageImportService {
         if (source.getType() == null || source.getType() == 3 || source.getType() == 4) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Not an illustration");
         }
-        if (source.getFile() == null) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "This illustration has no saved content yet");
-        }
+        FileAsset document = sketchContent.forReader(source, userId).orElseThrow(
+                () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "This illustration has no saved content yet"));
 
         Map<String, Object> sceneGraph;
-        try (InputStream in = fileService.download(source.getFile().getId())) {
+        try (InputStream in = fileService.download(document.getId())) {
             sceneGraph = objectMapper.readValue(new String(in.readAllBytes(), StandardCharsets.UTF_8), Map.class);
         } catch (Exception e) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Could not read the illustration");
@@ -213,6 +215,12 @@ public class ImageImportService {
 
     public ImportedImage importGraph(Users user, String targetSketchId, String graphId, String chartType,
             Map<String, Object> chartBody, int requestedDpi) {
+        return importGraph(user, targetSketchId, graphId, chartType, chartBody, requestedDpi, null);
+    }
+
+    /** As above, drawn for a placement (figure size / no title): see {@link PlatformRenderClient.ChartFigure}; null = the chart's own size. */
+    public ImportedImage importGraph(Users user, String targetSketchId, String graphId, String chartType,
+            Map<String, Object> chartBody, int requestedDpi, PlatformRenderClient.ChartFigure figure) {
         String userId = user.getId();
         if (chartType == null || chartType.isBlank() || chartBody == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "chartType and body are required");
@@ -232,7 +240,7 @@ public class ImageImportService {
         storageQuotaService.requireRoom(entitlementService.resolve(user, currentOrgResolver.resolve(userId)),
                 currentOrgResolver.resolve(userId), estimateChartMb(dpi));
 
-        byte[] png = platformRenderClient.renderChart(chartType, chartBody, dpi);
+        byte[] png = figure == null ? platformRenderClient.renderChart(chartType, chartBody, dpi) : platformRenderClient.renderChart(chartType, chartBody, dpi, figure);
         return store(user, graph.getName(), dpi, dpi, false, png);
     }
 

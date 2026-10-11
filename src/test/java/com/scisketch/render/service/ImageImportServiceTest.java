@@ -72,7 +72,7 @@ class ImageImportServiceTest {
         orgResolver = mock(CurrentOrgResolver.class);
         quota = mock(StorageQuotaService.class);
         limiter = mock(ImportRateLimiter.class);
-        service = new ImageImportService(access, sketchRepository, graphRepository, fileService, inliner, platform,
+        service = new ImageImportService(access, sketchRepository, graphRepository, fileService, SketchContentTestSupport.plain(), inliner, platform,
                 entitlementService, orgResolver, quota, limiter, "bucket");
 
         user = new Users();

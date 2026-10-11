@@ -60,8 +60,7 @@ import java.util.Map;
 @RequestMapping("/organizations/v1")
 public class OrganizationController {
 
-    private static final List<FileCategory> STORAGE_EXCLUDED_CATEGORIES =
-            List.of(FileCategory.EXPORT, FileCategory.PUBLISHED_TEMPLATE);
+    private static final List<FileCategory> STORAGE_EXCLUDED_CATEGORIES = FileCategory.notCountedTowardUsage();
     private static final double MB_PER_GB = 1024.0;
 
     private final OrganizationRepository organizationRepository;

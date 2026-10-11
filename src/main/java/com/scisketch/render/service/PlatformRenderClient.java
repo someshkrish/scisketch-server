@@ -65,6 +65,34 @@ public class PlatformRenderClient {
     }
 
     /**
+     * A chart drawn FOR a placement: on a figure of the placed size (inches = placed px / 96) so its text keeps its real point size where the picture
+     * ends up, and optionally without a title. Null widths/heights leave the chart's own proportions; the platform clamps to 2-20 in.
+     *
+     * @param widthIn  figure width in inches, or null for the chart's own
+     * @param heightIn figure height in inches, or null (a lone width keeps the chart's proportions)
+     */
+    public record ChartFigure(Double widthIn, Double heightIn, boolean showTitle) {
+        /** The figure for a picture placed {@code widthPx} x {@code heightPx} slide pixels (either may be null); null when nothing is asked for. */
+        public static ChartFigure forPlacement(Double widthPx, Double heightPx, boolean showTitle) {
+            if (widthPx == null && heightPx == null && showTitle) return null;
+            return new ChartFigure(widthPx == null ? null : widthPx / 96.0, heightPx == null ? null : heightPx / 96.0, showTitle);
+        }
+    }
+
+    /** {@link #renderChart(String, Map, int)} on a figure of the given size, optionally without a title (see {@link ChartFigure}). */
+    public byte[] renderChart(String chartType, Map<String, Object> chartBody, int dpi, ChartFigure figure) {
+        if (figure == null) return renderChart(chartType, chartBody, dpi);
+        Map<String, Object> body = new HashMap<>();
+        body.put("chartType", chartType);
+        body.put("body", chartBody);
+        body.put("dpi", dpi);
+        if (figure.widthIn() != null) body.put("figWidthIn", Math.max(2.0, Math.min(20.0, figure.widthIn())));
+        if (figure.heightIn() != null) body.put("figHeightIn", Math.max(2.0, Math.min(20.0, figure.heightIn())));
+        body.put("showTitle", figure.showTitle());
+        return post("/internal/charts/render", body);
+    }
+
+    /**
      * Where everything really is on one slide (platform {@code POST /internal/slides/measure}): bounds, wrapped text, draw order and the colour behind
      * each text, as JSON. {@code sceneGraph} is one slide's document, as for {@link #renderSlide}.
      */

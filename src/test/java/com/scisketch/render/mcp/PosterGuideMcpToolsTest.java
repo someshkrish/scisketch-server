@@ -29,7 +29,7 @@ class PosterGuideMcpToolsTest {
 
     @Test
     void theGuideFitsInOneToolResultAndNamesEveryPosterTool() throws Exception {
-        Object result = guide.tools().get(0).handler().call("u1", ToolArgs.parse(guide.tools().get(0).args(), new com.fasterxml.jackson.databind.ObjectMapper().readTree("{}")));
+        Object result = guide.tools().get(0).handler().call(new McpCaller("u1", "tok1", "test key"), ToolArgs.parse(guide.tools().get(0).args(), new com.fasterxml.jackson.databind.ObjectMapper().readTree("{}")));
         @SuppressWarnings("unchecked") String text = (String) ((Map<String, Object>) result).get("text");
         assertThat(text.length()).isLessThan(McpProtocol.MAX_RESULT_CHARS);
         // a guide that mentions a tool that does not exist (or forgets one that does) would mislead the model

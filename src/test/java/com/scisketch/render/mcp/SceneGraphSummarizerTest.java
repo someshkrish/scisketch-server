@@ -57,13 +57,6 @@ class SceneGraphSummarizerTest {
     }
 
     @Test
-    void toleratesTheLegacyArrayFormWithNestedChildren() throws Exception {
-        Map<String, Object> out = summarize("{\"layers\":[{\"id\":\"s1\",\"nodes\":[{\"type\":\"group\",\"children\":[{\"type\":\"text\",\"text\":\"a\"},{\"type\":\"text\"}]}]}]}");
-        assertEquals(Map.of("group", 1, "text", 2), out.get("nodeTypes"));
-        assertEquals(3, out.get("totalNodes"));
-    }
-
-    @Test
     void isBoundedForHugeGraphs() throws Exception {
         StringBuilder sb = new StringBuilder("{\"layers\":[");
         for (int i = 0; i < 200; i++) {
@@ -85,14 +78,5 @@ class SceneGraphSummarizerTest {
             JsonNode n = JSON.readTree(junk);
             assertEquals(0, assertDoesNotThrow(() -> SceneGraphSummarizer.summarize(n)).get("totalNodes"), junk);
         }
-    }
-
-    @Test
-    void doesNotRecurseForeverOnVeryDeepLegacyTrees() throws Exception {
-        StringBuilder open = new StringBuilder();
-        for (int i = 0; i < 400; i++) open.append("{\"type\":\"g\",\"children\":[");
-        open.append("{\"type\":\"leaf\"}").append("]}".repeat(400));
-        JsonNode deep = JSON.readTree("{\"nodes\":[" + open + "]}");
-        assertDoesNotThrow(() -> SceneGraphSummarizer.summarize(deep));
     }
 }

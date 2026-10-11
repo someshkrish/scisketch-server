@@ -15,6 +15,7 @@ import com.scisketch.render.mcp.scene.PosterOps;
 import com.scisketch.render.mcp.scene.SceneOps;
 import com.scisketch.render.mcp.scene.SketchEditor;
 import org.springframework.http.ResponseEntity;
+import com.scisketch.render.service.RevisionService;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -50,12 +51,13 @@ public class ReadOnlyMcpTools implements McpToolProvider {
     private final PublishController published;
     private final ExportController exports;
     private final SketchEditor editor;
+    private final RevisionService revisions;
     private final PosterOps posterOps;
 
     public ReadOnlyMcpTools(ObjectMapper mapper, AuthController auth, EntitlementController entitlements,
             StorageController storage, SketchController sketches, FolderController folders,
             DatasetController datasets, GraphController graphs, PublishController published,
-            ExportController exports, SketchEditor editor, PosterOps posterOps) {
+            ExportController exports, SketchEditor editor, PosterOps posterOps, RevisionService revisions) {
         this.mapper = mapper;
         this.auth = auth;
         this.entitlements = entitlements;
@@ -67,7 +69,17 @@ public class ReadOnlyMcpTools implements McpToolProvider {
         this.published = published;
         this.exports = exports;
         this.editor = editor;
+        this.revisions = revisions;
         this.posterOps = posterOps;
+    }
+
+    private static Map<String, Object> revisionRef(com.scisketch.render.modal.SketchRevision r) {
+        if (r == null) return null;
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", r.getId());
+        m.put("name", McpBounds.clip(r.getName(), RevisionService.MAX_NAME_LENGTH));
+        m.put("createdAt", r.getCreatedAt().atZone(java.time.ZoneId.systemDefault()).toInstant().toString());
+        return m;
     }
 
     private static final ToolArg PAGE = ToolArg.integer("page", "0-based page number", 0, 1000, 0);
@@ -78,7 +90,7 @@ public class ReadOnlyMcpTools implements McpToolProvider {
         return List.of(
                 McpTool.readOnly("whoami", "Who am I / plan limits",
                         "Show the SciSketch account this connection acts as, its plan entitlements and storage usage. Call this first to confirm the connection works.",
-                        "profile:read", List.of(), (userId, a) -> whoami(userId)),
+                        "profile:read", List.of(), (caller, a) -> whoami(caller.userId())),
 
                 McpTool.readOnly("list_sketches", "List illustrations and posters",
                         "List the user's illustrations and posters (newest first). " + NOTE_UNTRUSTED,
@@ -87,13 +99,13 @@ public class ReadOnlyMcpTools implements McpToolProvider {
                                 ToolArg.id("folderId", "Only sketches in this folder", false),
                                 ToolArg.enumOf("sortBy", "Sort field", "updatedAt", "updatedAt", "createdAt", "name"),
                                 PAGE, SIZE),
-                        (userId, a) -> listSketches(userId, a)),
+                        (caller, a) -> listSketches(caller.userId(), a)),
 
                 McpTool.readOnly("list_shared_sketches", "List sketches shared with me",
                         "List illustrations and posters other people shared with the user (directly, via an org, or via a folder). " + NOTE_UNTRUSTED,
                         "sketch:read", List.of(PAGE, SIZE),
-                        (userId, a) -> {
-                            JsonNode res = body(sketches.listSharedWithMe(userId, a.integer("page"), a.integer("size"), null));
+                        (caller, a) -> {
+                            JsonNode res = body(sketches.listSharedWithMe(caller.userId(), a.integer("page"), a.integer("size"), null));
                             return Map.of("note", NOTE_UNTRUSTED,
                                     "sketches", cap(content(res), a.integer("size")).stream().map(this::shapeSketch).toList(),
                                     "page", a.integer("page"));
@@ -102,8 +114,8 @@ public class ReadOnlyMcpTools implements McpToolProvider {
                 McpTool.readOnly("list_folders", "List folders",
                         "List the user's folders (use a folder id with list_sketches). " + NOTE_UNTRUSTED,
                         "sketch:read", List.of(),
-                        (userId, a) -> {
-                            List<JsonNode> all = content(body(folders.listFolders(userId)));
+                        (caller, a) -> {
+                            List<JsonNode> all = content(body(folders.listFolders(caller.userId())));
                             Map<String, Object> out = new LinkedHashMap<>();
                             out.put("note", NOTE_UNTRUSTED);
                             out.put("folders", cap(all, 100).stream().map(f -> {
@@ -120,35 +132,47 @@ public class ReadOnlyMcpTools implements McpToolProvider {
                 McpTool.readOnly("get_sketch", "Get a sketch's details",
                         "Details for one illustration or poster: type, folder, permission and its slide list. " + NOTE_UNTRUSTED,
                         "sketch:read", List.of(ToolArg.id("sketchId", "The sketch id", true)),
-                        (userId, a) -> getSketch(userId, a.str("sketchId"))),
+                        (caller, a) -> getSketch(caller.userId(), a.str("sketchId"))),
 
                 McpTool.readOnly("get_sketch_outline", "Outline of a sketch's contents",
                         "A compact outline of what is on an illustration or poster: slides, how many objects of each type, image count and a few text snippets, "
-                                + "plus the `revision` you must quote to edit it. It does NOT return the full scene graph; use list_nodes for individual objects. " + NOTE_UNTRUSTED,
+                                + "plus the `etag` you must quote to edit it. For an illustration you can edit it also says whether the current content is already saved as one of the user's revisions "
+                                + "(`revisions.currentSavedAs`): when you have finished changing an illustration and it is null, save it with create_revision. "
+                                + "It does NOT return the full scene graph; use list_nodes for individual objects. " + NOTE_UNTRUSTED,
                         "sketch:read", List.of(ToolArg.id("sketchId", "The sketch id", true)),
-                        (userId, a) -> {
-                            SketchEditor.Snapshot snap = editor.read(userId, a.str("sketchId"));
+                        (caller, a) -> {
+                            SketchEditor.Snapshot snap = editor.read(caller.userId(), a.str("sketchId"));
                             Map<String, Object> out = new LinkedHashMap<>();
                             out.put("note", NOTE_UNTRUSTED);
-                            out.put("revision", snap.revision());
+                            out.put("etag", snap.etag());
                             out.put("canEdit", snap.canEdit());
                             out.put("outline", SceneGraphSummarizer.summarize(snap.doc()));
+                            if (snap.canEdit() && !snap.poster()) {
+                                RevisionService.SavedStatus saved = revisions.savedStatus(caller.userId(), a.str("sketchId"));
+                                Map<String, Object> rev = new LinkedHashMap<>();
+                                rev.put("latest", revisionRef(saved.latest()));
+                                rev.put("currentSavedAs", revisionRef(saved.currentSavedAs()));
+                                if (saved.currentSavedAs() == null) {
+                                    rev.put("reminder", "The current content is not saved as a revision. When you have finished your changes, call create_revision.");
+                                }
+                                out.put("revisions", rev);
+                            }
                             return out;
                         }),
 
                 McpTool.readOnly("list_nodes", "List the objects on a slide",
                         "List objects (id, type, position, size, colours, text) on one illustration slide or on a poster, a page at a time, so you can "
-                                + "target them with update_nodes. Returns the current `revision`. " + NOTE_UNTRUSTED,
+                                + "target them with update_nodes. Returns the current `etag`. " + NOTE_UNTRUSTED,
                         "sketch:read",
                         List.of(ToolArg.id("sketchId", "The sketch id", true),
                                 ToolArg.id("slideId", "The slide id (illustrations; default: the first slide)", false),
                                 ToolArg.integer("offset", "Skip this many objects", 0, 100000, 0),
                                 ToolArg.integer("limit", "Objects to return (max 100)", 1, 100, 50)),
-                        (userId, a) -> {
-                            SketchEditor.Snapshot snap = editor.read(userId, a.str("sketchId"));
+                        (caller, a) -> {
+                            SketchEditor.Snapshot snap = editor.read(caller.userId(), a.str("sketchId"));
                             Map<String, Object> out = new LinkedHashMap<>();
                             out.put("note", NOTE_UNTRUSTED);
-                            out.put("revision", snap.revision());
+                            out.put("etag", snap.etag());
                             out.put("canEdit", snap.canEdit());
                             boolean noSlides = !snap.poster() && !snap.doc().path("layers").isArray();
                             if (noSlides) {
@@ -179,15 +203,15 @@ public class ReadOnlyMcpTools implements McpToolProvider {
                 McpTool.readOnly("get_poster_settings", "Get a poster's canvas and spacing settings",
                         "The poster-wide settings the editor shows: canvas size (px, inches, cm), the matching preset if any, canvas colour, whether a background image is set, "
                                 + "theme, section gap / content margin / header height (inches), how many sections it has and whether it has a title banner, plus the list of size "
-                                + "presets set_poster_canvas accepts. Per-node settings are in list_nodes (`style`, `share`). Returns the current `revision`. " + NOTE_UNTRUSTED,
+                                + "presets set_poster_canvas accepts. Per-node settings are in list_nodes (`style`, `share`). Returns the current `etag`. " + NOTE_UNTRUSTED,
                         "sketch:read",
                         List.of(ToolArg.id("sketchId", "The poster", true)),
-                        (userId, a) -> {
-                            SketchEditor.Snapshot snap = editor.read(userId, a.str("sketchId"));
+                        (caller, a) -> {
+                            SketchEditor.Snapshot snap = editor.read(caller.userId(), a.str("sketchId"));
                             if (!snap.poster()) throw new McpToolException("This is an illustration; get_poster_settings is for posters (see get_sketch_outline).");
                             Map<String, Object> out = new LinkedHashMap<>();
                             out.put("note", NOTE_UNTRUSTED);
-                            out.put("revision", snap.revision());
+                            out.put("etag", snap.etag());
                             out.put("canEdit", snap.canEdit());
                             out.putAll(posterOps.settingsOf(snap.doc()));
                             List<Map<String, Object>> presets = new ArrayList<>();
@@ -206,8 +230,8 @@ public class ReadOnlyMcpTools implements McpToolProvider {
                 McpTool.readOnly("list_datasets", "List datasets",
                         "List the user's datasets with their column names and types (no row data). " + NOTE_UNTRUSTED,
                         "dataset:read", List.of(),
-                        (userId, a) -> {
-                            List<JsonNode> all = content(body(datasets.listDatasets(userId)));
+                        (caller, a) -> {
+                            List<JsonNode> all = content(body(datasets.listDatasets(caller.userId())));
                             return Map.of("note", NOTE_UNTRUSTED,
                                     "datasets", cap(all, 50).stream().map(this::shapeDataset).toList(),
                                     "omitted", omitted(all.size(), 50));
@@ -216,8 +240,8 @@ public class ReadOnlyMcpTools implements McpToolProvider {
                 McpTool.readOnly("get_dataset_columns", "Get a dataset's column types",
                         "Column names and detected types (number, category, ...) for a dataset or sub-dataset.",
                         "dataset:read", List.of(ToolArg.id("datasetId", "The dataset or sub-dataset id", true)),
-                        (userId, a) -> {
-                            List<JsonNode> all = content(body(datasets.getColumnsMetadata(userId, a.str("datasetId"))));
+                        (caller, a) -> {
+                            List<JsonNode> all = content(body(datasets.getColumnsMetadata(caller.userId(), a.str("datasetId"))));
                             return Map.of("columns", cap(all, 100).stream().map(c -> {
                                 Map<String, Object> m = new LinkedHashMap<>();
                                 m.put("name", text(c, "name", 80));
@@ -232,8 +256,8 @@ public class ReadOnlyMcpTools implements McpToolProvider {
                         List.of(ToolArg.id("sketchId", "The sketch the graphs belong to", true),
                                 ToolArg.id("datasetId", "Only graphs of this dataset", false),
                                 ToolArg.string("search", "Filter by name", 100), PAGE, SIZE),
-                        (userId, a) -> {
-                            JsonNode res = body(graphs.listGraphs(userId, a.str("sketchId"), a.str("datasetId"),
+                        (caller, a) -> {
+                            JsonNode res = body(graphs.listGraphs(caller.userId(), a.str("sketchId"), a.str("datasetId"),
                                     a.str("search"), a.integer("page"), a.integer("size"), "createdAt", "desc"));
                             Map<String, Object> out = new LinkedHashMap<>();
                             out.put("note", NOTE_UNTRUSTED);
@@ -246,7 +270,7 @@ public class ReadOnlyMcpTools implements McpToolProvider {
                 McpTool.readOnly("get_graph", "Get a graph's configuration",
                         "A graph's chart type, axes, grouping, filters and style overrides (large style blobs are truncated). " + NOTE_UNTRUSTED,
                         "graph:read", List.of(ToolArg.id("graphId", "The graph id", true)),
-                        (userId, a) -> getGraph(userId, a.str("graphId"))),
+                        (caller, a) -> getGraph(caller.userId(), a.str("graphId"))),
 
                 McpTool.readOnly("search_templates", "Search published templates",
                         "Search the community template gallery (posters and illustrations). " + NOTE_UNTRUSTED,
@@ -256,7 +280,7 @@ public class ReadOnlyMcpTools implements McpToolProvider {
                                 ToolArg.string("category", "Category name", 60),
                                 ToolArg.enumOf("sortBy", "Sort order", "newest", "newest", "popular", "downloads", "name"),
                                 PAGE, SIZE),
-                        (userId, a) -> {
+                        (caller, a) -> {
                             // Not a ternary: `cond ? 1 : cond2 ? 3 : null` would unbox the null and throw.
                             Integer type = null;
                             if ("illustration".equals(a.str("kind"))) type = 1;
@@ -274,8 +298,8 @@ public class ReadOnlyMcpTools implements McpToolProvider {
                 McpTool.readOnly("get_export_status", "Check an export job",
                         "Status of an export job started in SciSketch (PENDING, RUNNING, COMPLETED or FAILED). The download link is intentionally not returned.",
                         "export:create", List.of(ToolArg.id("jobId", "The export job id", true)),
-                        (userId, a) -> {
-                            JsonNode j = body(exports.getExportJobStatus(userId, a.str("jobId")));
+                        (caller, a) -> {
+                            JsonNode j = body(exports.getExportJobStatus(caller.userId(), a.str("jobId")));
                             Map<String, Object> out = new LinkedHashMap<>();
                             out.put("jobId", value(j, "jobId"));
                             out.put("status", value(j, "status"));

@@ -32,6 +32,7 @@ public class ExportService {
 
     private final ExportJobRepository exportJobRepository;
     private final FileService fileService;
+    private final SketchContent sketchContent;
     private final SceneGraphImageInliner imageInliner;
     private final FileAssetRepository fileAssetRepository;
     private final EntitlementService entitlementService;
@@ -60,6 +61,7 @@ public class ExportService {
 
     public ExportService(ExportJobRepository exportJobRepository,
                          FileService fileService,
+                         SketchContent sketchContent,
                          SceneGraphImageInliner imageInliner,
                          FileAssetRepository fileAssetRepository,
                          EntitlementService entitlementService,
@@ -68,6 +70,7 @@ public class ExportService {
                          CurrentOrgResolver currentOrgResolver) {
         this.exportJobRepository = exportJobRepository;
         this.fileService = fileService;
+        this.sketchContent = sketchContent;
         this.imageInliner = imageInliner;
         this.fileAssetRepository = fileAssetRepository;
         this.entitlementService = entitlementService;
@@ -103,8 +106,9 @@ public class ExportService {
             if (isSlideExport) {
                 // 1. Fetch Scene Graph from S3
                 String sceneGraphJson = "{}";
-                if (sketch.getFile() != null) {
-                    try (InputStream is = fileService.download(sketch.getFile().getId())) {
+                FileAsset document = sketchContent.forReader(sketch, user.getId()).orElse(null);
+                if (document != null) {
+                    try (InputStream is = fileService.download(document.getId())) {
                         sceneGraphJson = new String(is.readAllBytes(), StandardCharsets.UTF_8);
                     }
                 }

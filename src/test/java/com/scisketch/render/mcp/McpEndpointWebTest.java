@@ -217,7 +217,7 @@ class McpEndpointWebTest {
         String secret = createToken("[\"sketch:read\"]");
         List<String> names = new ArrayList<>();
         rpc(secret, "tools/list", "{}").at("/result/tools").forEach(t -> names.add(t.get("name").asText()));
-        assertThat(names).containsExactlyInAnyOrder("list_sketches", "list_shared_sketches", "list_folders", "get_sketch", "get_sketch_outline", "list_nodes", "get_poster_settings", "get_poster_guide", "render_slide", "render_poster", "lint_slide");
+        assertThat(names).containsExactlyInAnyOrder("list_sketches", "list_shared_sketches", "list_folders", "get_sketch", "get_sketch_outline", "list_nodes", "get_poster_settings", "get_poster_guide", "render_slide", "render_poster", "lint_slide", "list_revisions", "compare_revisions", "render_revision", "get_illustration_guide");
     }
 
     @Test
@@ -349,8 +349,8 @@ class McpEndpointWebTest {
         return okTool(secret, "create_sketch", "{\"kind\":\"illustration\",\"name\":" + q(name) + "}").get("id").asText();
     }
 
-    private String revisionOf(String secret, String sketchId) throws Exception {
-        return okTool(secret, "get_sketch_outline", "{\"sketchId\":" + q(sketchId) + "}").get("revision").asText();
+    private String etagOf(String secret, String sketchId) throws Exception {
+        return okTool(secret, "get_sketch_outline", "{\"sketchId\":" + q(sketchId) + "}").get("etag").asText();
     }
 
     @Test
@@ -428,17 +428,17 @@ class McpEndpointWebTest {
     }
 
     @Test
-    void anIllustrationCanBeBuiltUpStepByStepWithRevisionChecks() throws Exception {
+    void anIllustrationCanBeBuiltUpStepByStepWithEtagChecks() throws Exception {
         String secret = createToken("[\"sketch:read\",\"sketch:write\"]");
         String sketchId = newIllustration(secret, "Pathway");
-        String rev0 = revisionOf(secret, sketchId);
+        String rev0 = etagOf(secret, sketchId);
 
         // first edit bootstraps the empty document into a real one-slide illustration
-        JsonNode added = okTool(secret, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev0) + ",\"shapes\":["
+        JsonNode added = okTool(secret, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"etag\":" + q(rev0) + ",\"shapes\":["
                 + "{\"kind\":\"rounded_rect\",\"x\":100,\"y\":100,\"width\":200,\"height\":80,\"fill\":\"#CBD5E1\"},"
                 + "{\"kind\":\"text\",\"x\":120,\"y\":125,\"text\":\"Receptor\",\"fontSize\":24},"
                 + "{\"kind\":\"arrow\",\"x\":300,\"y\":140,\"x2\":450,\"y2\":140,\"stroke\":\"#2F8F6A\",\"strokeWidth\":3}]}");
-        String rev1 = added.get("revision").asText();
+        String rev1 = added.get("etag").asText();
         assertThat(rev1).isNotEqualTo(rev0);
         assertThat(added.get("added").size()).isEqualTo(3);
         assertThat(added.get("saved").asBoolean()).isTrue();
@@ -448,7 +448,7 @@ class McpEndpointWebTest {
 
         // what was saved is what the outline and list_nodes report
         JsonNode outline = okTool(secret, "get_sketch_outline", "{\"sketchId\":" + q(sketchId) + "}");
-        assertThat(outline.get("revision").asText()).isEqualTo(rev1);
+        assertThat(outline.get("etag").asText()).isEqualTo(rev1);
         assertThat(outline.at("/outline/totalNodes").asInt()).isEqualTo(3);
         assertThat(outline.at("/outline/nodeTypes/text").asInt()).isEqualTo(1);
         JsonNode nodes = okTool(secret, "list_nodes", "{\"sketchId\":" + q(sketchId) + "}");
@@ -456,16 +456,16 @@ class McpEndpointWebTest {
         String rectId = nodes.at("/nodes/0/id").asText();
         assertThat(nodes.at("/nodes/0/x").asDouble()).isEqualTo(100);
 
-        // edit an existing object, chaining the returned revision
-        JsonNode updated = okTool(secret, "update_nodes", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev1)
+        // edit an existing object, chaining the returned etag
+        JsonNode updated = okTool(secret, "update_nodes", "{\"sketchId\":" + q(sketchId) + ",\"etag\":" + q(rev1)
                 + ",\"updates\":[{\"nodeId\":" + q(rectId) + ",\"x\":150,\"fill\":\"#FDE68A\"}]}");
-        String rev2 = updated.get("revision").asText();
+        String rev2 = updated.get("etag").asText();
         JsonNode after = okTool(secret, "list_nodes", "{\"sketchId\":" + q(sketchId) + "}");
         assertThat(after.at("/nodes/0/x").asDouble()).isEqualTo(150);
         assertThat(after.at("/nodes/0/fill").asText()).isEqualTo("#FDE68A");
 
         // a new slide
-        JsonNode slide = okTool(secret, "add_slide", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev2) + ",\"title\":\"Results\"}");
+        JsonNode slide = okTool(secret, "add_slide", "{\"sketchId\":" + q(sketchId) + ",\"etag\":" + q(rev2) + ",\"title\":\"Results\"}");
         assertThat(slide.get("slideId").asText()).startsWith("slide-");
         assertThat(okTool(secret, "get_sketch_outline", "{\"sketchId\":" + q(sketchId) + "}").at("/outline/slideCount").asInt()).isEqualTo(2);
     }
@@ -476,13 +476,13 @@ class McpEndpointWebTest {
         String sketchId = newIllustration(secret, "Fresh");
         assertThat(okTool(secret, "get_sketch_outline", "{\"sketchId\":" + q(sketchId) + "}").at("/outline/slideCount").asInt()).isZero();
 
-        String rev = revisionOf(secret, sketchId);
-        JsonNode first = okTool(secret, "add_slide", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev) + ",\"title\":\"Workflow\"}");
+        String rev = etagOf(secret, sketchId);
+        JsonNode first = okTool(secret, "add_slide", "{\"sketchId\":" + q(sketchId) + ",\"etag\":" + q(rev) + ",\"title\":\"Workflow\"}");
         JsonNode outline = okTool(secret, "get_sketch_outline", "{\"sketchId\":" + q(sketchId) + "}");
         assertThat(outline.at("/outline/slideCount").asInt()).isEqualTo(1);       // no hidden blank Slide 1 in front of it
 
-        rev = revisionOf(secret, sketchId);
-        okTool(secret, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev) + ",\"slideId\":" + q(first.get("slideId").asText())
+        rev = etagOf(secret, sketchId);
+        okTool(secret, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"etag\":" + q(rev) + ",\"slideId\":" + q(first.get("slideId").asText())
                 + ",\"shapes\":[{\"kind\":\"rect\",\"x\":0,\"y\":0,\"width\":10,\"height\":10}]}");
         JsonNode saved = savedDocument(sketchId);
         assertThat(saved.path("layers").size()).isEqualTo(1);
@@ -494,8 +494,8 @@ class McpEndpointWebTest {
     void theSavedDocumentCarriesTheSketchNameAndRenamesKeepItInStep() throws Exception {
         String secret = createToken("[\"sketch:read\",\"sketch:write\"]");
         String sketchId = newIllustration(secret, "Original name");
-        String rev = revisionOf(secret, sketchId);
-        okTool(secret, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev) + ",\"shapes\":[{\"kind\":\"rect\",\"x\":0,\"y\":0,\"width\":10,\"height\":10}]}");
+        String rev = etagOf(secret, sketchId);
+        okTool(secret, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"etag\":" + q(rev) + ",\"shapes\":[{\"kind\":\"rect\",\"x\":0,\"y\":0,\"width\":10,\"height\":10}]}");
         assertThat(savedDocument(sketchId).path("name").asText()).isEqualTo("Original name");
 
         okTool(secret, "rename_sketch", "{\"sketchId\":" + q(sketchId) + ",\"name\":\"Renamed\"}");
@@ -509,50 +509,50 @@ class McpEndpointWebTest {
     }
 
     @Test
-    void aStaleRevisionIsRefusedAndNothingIsSaved() throws Exception {
+    void aStaleEtagIsRefusedAndNothingIsSaved() throws Exception {
         String secret = createToken("[\"sketch:read\",\"sketch:write\"]");
         String sketchId = newIllustration(secret, "Race");
-        String rev0 = revisionOf(secret, sketchId);
+        String rev0 = etagOf(secret, sketchId);
         String shape = "{\"kind\":\"rect\",\"x\":0,\"y\":0,\"width\":10,\"height\":10}";
-        okTool(secret, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev0) + ",\"shapes\":[" + shape + "]}");
+        okTool(secret, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"etag\":" + q(rev0) + ",\"shapes\":[" + shape + "]}");
 
         // someone (the user's editor) changed it since rev0 was read
-        String err = errTool(secret, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev0) + ",\"shapes\":[" + shape + "]}");
+        String err = errTool(secret, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"etag\":" + q(rev0) + ",\"shapes\":[" + shape + "]}");
         assertThat(err).contains("changed since you read it");
         assertThat(okTool(secret, "get_sketch_outline", "{\"sketchId\":" + q(sketchId) + "}").at("/outline/totalNodes").asInt()).isEqualTo(1);
 
-        errTool(secret, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"revision\":\"deadbeef\",\"shapes\":[" + shape + "]}");
+        errTool(secret, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"etag\":\"deadbeef\",\"shapes\":[" + shape + "]}");
     }
 
     @Test
     void aBatchIsAtomicIfOneItemIsInvalidNothingIsSaved() throws Exception {
         String secret = createToken("[\"sketch:read\",\"sketch:write\"]");
         String sketchId = newIllustration(secret, "Atomic");
-        String rev0 = revisionOf(secret, sketchId);
-        errTool(secret, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev0) + ",\"shapes\":["
+        String rev0 = etagOf(secret, sketchId);
+        errTool(secret, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"etag\":" + q(rev0) + ",\"shapes\":["
                 + "{\"kind\":\"rect\",\"x\":0,\"y\":0,\"width\":10,\"height\":10},"
                 + "{\"kind\":\"text\",\"x\":0,\"y\":0}]}");          // text without 'text'
-        errTool(secret, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev0) + ",\"shapes\":["
+        errTool(secret, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"etag\":" + q(rev0) + ",\"shapes\":["
                 + "{\"kind\":\"rect\",\"x\":0,\"y\":0,\"width\":10,\"height\":10,\"fill\":\"red\"}]}");  // bad colour
-        errTool(secret, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev0) + ",\"shapes\":[]}");
-        assertThat(revisionOf(secret, sketchId)).isEqualTo(rev0);
+        errTool(secret, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"etag\":" + q(rev0) + ",\"shapes\":[]}");
+        assertThat(etagOf(secret, sketchId)).isEqualTo(rev0);
     }
 
     @Test
     void removingObjectsNeedsTheDeleteScopeAndWorksWithIt() throws Exception {
         String writer = createToken("[\"sketch:read\",\"sketch:write\"]");
         String sketchId = newIllustration(writer, "Prune");
-        String rev0 = revisionOf(writer, sketchId);
-        JsonNode added = okTool(writer, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev0)
+        String rev0 = etagOf(writer, sketchId);
+        JsonNode added = okTool(writer, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"etag\":" + q(rev0)
                 + ",\"shapes\":[{\"kind\":\"rect\",\"x\":0,\"y\":0,\"width\":10,\"height\":10},{\"kind\":\"circle\",\"x\":50,\"y\":50,\"width\":20,\"height\":20}]}");
-        String rev1 = added.get("revision").asText();
+        String rev1 = added.get("etag").asText();
         String doomed = added.at("/added/0/id").asText();
 
-        assertThat(errTool(writer, "remove_nodes", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev1) + ",\"nodeIds\":[" + q(doomed) + "]}"))
+        assertThat(errTool(writer, "remove_nodes", "{\"sketchId\":" + q(sketchId) + ",\"etag\":" + q(rev1) + ",\"nodeIds\":[" + q(doomed) + "]}"))
                 .contains("sketch:delete");
 
         String deleter = createToken("[\"sketch:read\",\"sketch:write\",\"sketch:delete\"]");
-        JsonNode removed = okTool(deleter, "remove_nodes", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev1) + ",\"nodeIds\":[" + q(doomed) + "]}");
+        JsonNode removed = okTool(deleter, "remove_nodes", "{\"sketchId\":" + q(sketchId) + ",\"etag\":" + q(rev1) + ",\"nodeIds\":[" + q(doomed) + "]}");
         assertThat(removed.get("removedNodes").asInt()).isEqualTo(1);
         assertThat(okTool(deleter, "list_nodes", "{\"sketchId\":" + q(sketchId) + "}").get("totalNodes").asInt()).isEqualTo(1);
     }
@@ -564,7 +564,7 @@ class McpEndpointWebTest {
         String secret = createToken("[\"sketch:read\",\"sketch:write\",\"sketch:delete\"]");
         JsonNode outline = okTool(secret, "get_sketch_outline", "{\"sketchId\":" + q(id("theirs")) + "}");
         assertThat(outline.get("canEdit").asBoolean()).isFalse();
-        assertThat(errTool(secret, "add_shapes", "{\"sketchId\":" + q(id("theirs")) + ",\"revision\":" + q(outline.get("revision").asText())
+        assertThat(errTool(secret, "add_shapes", "{\"sketchId\":" + q(id("theirs")) + ",\"etag\":" + q(outline.get("etag").asText())
                 + ",\"shapes\":[{\"kind\":\"rect\",\"x\":0,\"y\":0,\"width\":10,\"height\":10}]}")).contains("view access");
         errTool(secret, "rename_sketch", "{\"sketchId\":" + q(id("theirs")) + ",\"name\":\"mine now\"}");
         assertThat(jdbc.queryForObject("SELECT name FROM sketches WHERE id = ?", String.class, id("theirs"))).isEqualTo("Theirs");
@@ -584,8 +584,8 @@ class McpEndpointWebTest {
                 id("poster"), "Poster", id("u1"), id("org"), id("pfile"));
 
         String secret = createToken("[\"sketch:read\",\"sketch:write\",\"sketch:delete\"]");
-        String rev = revisionOf(secret, id("poster"));
-        String base = "{\"sketchId\":" + q(id("poster")) + ",\"revision\":";
+        String rev = etagOf(secret, id("poster"));
+        String base = "{\"sketchId\":" + q(id("poster")) + ",\"etag\":";
 
         assertThat(errTool(secret, "add_shapes", base + q(rev) + ",\"shapes\":[{\"kind\":\"rect\",\"x\":0,\"y\":0,\"width\":10,\"height\":10}]}")).contains("poster");
         assertThat(errTool(secret, "add_slide", base + q(rev) + "}")).contains("Posters");
@@ -1184,7 +1184,7 @@ class McpEndpointWebTest {
 
         assertThat(errTool(secret, "render_slide", "{\"sketchId\":" + q(sketchId) + "}")).contains("no content yet");   // nothing to draw yet
 
-        okTool(secret, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(revisionOf(secret, sketchId))
+        okTool(secret, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"etag\":" + q(etagOf(secret, sketchId))
                 + ",\"shapes\":[{\"kind\":\"rect\",\"x\":10,\"y\":10,\"width\":100,\"height\":50},{\"kind\":\"text\",\"x\":20,\"y\":20,\"text\":\"Hi\"}]}");
         JsonNode r = callTool(secret, "render_slide", "{\"sketchId\":" + q(sketchId) + ",\"dpi\":96}");
         assertThat(r.at("/result/isError").asBoolean()).isFalse();
@@ -1210,7 +1210,7 @@ class McpEndpointWebTest {
         when(platform.renderSlide(org.mockito.ArgumentMatchers.any(), anyString(), org.mockito.ArgumentMatchers.anyDouble())).thenReturn(png);
         String secret = createToken("[\"sketch:read\",\"sketch:write\"]");
         String sketchId = newIllustration(secret, "Figure");
-        okTool(secret, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(revisionOf(secret, sketchId))
+        okTool(secret, "add_shapes", "{\"sketchId\":" + q(sketchId) + ",\"etag\":" + q(etagOf(secret, sketchId))
                 + ",\"shapes\":[{\"kind\":\"rect\",\"x\":100,\"y\":100,\"width\":200,\"height\":80},{\"kind\":\"text\",\"x\":110,\"y\":110,\"text\":\"Pale text\",\"fill\":\"#DDDDDD\"}]}");
         JsonNode nodes = okTool(secret, "list_nodes", "{\"sketchId\":" + q(sketchId) + "}");
         String rectId = nodes.at("/nodes/0/id").asText();
@@ -1221,7 +1221,7 @@ class McpEndpointWebTest {
                 + "\"fontSize\":20,\"fontFamily\":\"Roboto\",\"fontStyle\":\"normal\",\"align\":\"left\",\"fill\":\"#DDDDDD\",\"lines\":1,\"maxLineWidth\":90,"
                 + "\"rect\":{\"x\":110,\"y\":110,\"width\":150,\"height\":24},\"background\":{\"hex\":\"#FFFFFF\",\"luminance\":1,\"spread\":0.01}}]}]}";
         when(platform.measureSlide(org.mockito.ArgumentMatchers.any(), anyString())).thenReturn(JSON.readTree(measured));
-        String before = revisionOf(secret, sketchId);
+        String before = etagOf(secret, sketchId);
 
         JsonNode r = callTool(secret, "lint_slide", "{\"sketchId\":" + q(sketchId) + "}");
         assertThat(r.at("/result/isError").asBoolean()).as(text(r)).isFalse();
@@ -1234,7 +1234,7 @@ class McpEndpointWebTest {
         assertThat(issue.at("/nodeIds/0").asText()).isEqualTo(textId);
         assertThat(issue.at("/fix/tool").asText()).isEqualTo("update_nodes");
         assertThat(issue.at("/fix/updates/0/fill").asText()).matches("#[0-9A-F]{6}").isNotEqualToIgnoringCase("#DDDDDD");   // the nearest readable grey
-        assertThat(revisionOf(secret, sketchId)).isEqualTo(before);       // read-only
+        assertThat(etagOf(secret, sketchId)).isEqualTo(before);       // read-only
 
         // the suggested fix, applied, makes it clean; ignore switches a rule off; annotate=no is text only and draws nothing
         org.mockito.Mockito.clearInvocations(platform);
@@ -1256,30 +1256,30 @@ class McpEndpointWebTest {
 
     // ---- poster sections ----------------------------------------------------------------------------
 
-    private String revision(JsonNode editResult) { return editResult.get("revision").asText(); }
+    private String etag(JsonNode editResult) { return editResult.get("etag").asText(); }
 
     @Test
     void aPosterCanBeBuiltFromScratchSectionBySectionAndEditedAndPruned() throws Exception {
         String secret = createToken("[\"sketch:read\",\"sketch:write\",\"sketch:delete\"]");
         String posterId = okTool(secret, "create_sketch", "{\"kind\":\"poster\",\"name\":\"Cell biology poster\"}").get("id").asText();
-        String base = "{\"sketchId\":" + q(posterId) + ",\"revision\":";
+        String base = "{\"sketchId\":" + q(posterId) + ",\"etag\":";
 
         // a brand-new poster is only a stub; the first edit gives it the editor's real state
-        String rev = revisionOf(secret, posterId);
+        String rev = etagOf(secret, posterId);
         JsonNode title = okTool(secret, "add_poster_section", base + q(rev) + ",\"kind\":\"title\"}");
         assertThat(title.get("sectionId").asText()).startsWith("title-");
-        rev = revision(title);
+        rev = etag(title);
         JsonNode intro = okTool(secret, "add_poster_section", base + q(rev) + ",\"header\":\"Introduction\"}");
-        rev = revision(intro);
+        rev = etag(intro);
         JsonNode results = okTool(secret, "add_poster_section", base + q(rev) + ",\"header\":\"Results\",\"placement\":\"right\"}");
-        rev = revision(results);
+        rev = etag(results);
         String introId = intro.get("sectionId").asText();
         String resultsId = results.get("sectionId").asText();
 
         JsonNode text = okTool(secret, "add_poster_text", base + q(rev) + ",\"sectionId\":" + q(introId) + ",\"text\":\"We study T cell signalling.\"}");
-        rev = revision(text);
+        rev = etag(text);
         String blockId = text.get("blockId").asText();
-        rev = revision(okTool(secret, "add_poster_text", base + q(rev) + ",\"sectionId\":" + q(introId) + ",\"text\":\"Figure 1 shows the pathway.\",\"kind\":\"caption\"}"));
+        rev = etag(okTool(secret, "add_poster_text", base + q(rev) + ",\"sectionId\":" + q(introId) + ",\"text\":\"Figure 1 shows the pathway.\",\"kind\":\"caption\"}"));
 
         // what the editor will load: layout cells, parents and themed headers, all in the saved document
         JsonNode saved = savedDocument(posterId);
@@ -1300,7 +1300,7 @@ class McpEndpointWebTest {
         assertThat(introEntry.at("/layout/rowSpan").isNumber()).isTrue();
 
         // existing text is edited with update_nodes, using the POSTER's property names
-        rev = revision(okTool(secret, "update_nodes", base + q(rev) + ",\"updates\":[{\"nodeId\":" + q(introId + "-header")
+        rev = etag(okTool(secret, "update_nodes", base + q(rev) + ",\"updates\":[{\"nodeId\":" + q(introId + "-header")
                 + ",\"text\":\"Background\",\"fill\":\"#112233\",\"align\":\"left\",\"fontStyle\":\"normal\"},{\"nodeId\":" + q(blockId) + ",\"text\":\"Reworded.\",\"fontSize\":36}]}"));
         saved = savedDocument(posterId);
         assertThat(saved.at("/sceneGraph/nodes/" + introId + "-header/properties/text").asText()).isEqualTo("Background");
@@ -1326,17 +1326,17 @@ class McpEndpointWebTest {
         assertThat(toolNames(secret)).contains("style_poster", "style_poster_node");
 
         String posterId = okTool(secret, "create_sketch", "{\"kind\":\"poster\",\"name\":\"Styled\"}").get("id").asText();
-        String base = "{\"sketchId\":" + q(posterId) + ",\"revision\":";
-        JsonNode sec = okTool(secret, "add_poster_section", base + q(revisionOf(secret, posterId)) + ",\"header\":\"Methods\"}");
+        String base = "{\"sketchId\":" + q(posterId) + ",\"etag\":";
+        JsonNode sec = okTool(secret, "add_poster_section", base + q(etagOf(secret, posterId)) + ",\"header\":\"Methods\"}");
         String secId = sec.get("sectionId").asText();
-        JsonNode txt = okTool(secret, "add_poster_text", base + q(revision(sec)) + ",\"sectionId\":" + q(secId) + ",\"text\":\"Body\"}");
+        JsonNode txt = okTool(secret, "add_poster_text", base + q(etag(sec)) + ",\"sectionId\":" + q(secId) + ",\"text\":\"Body\"}");
         String blockId = txt.get("blockId").asText();
 
         // the old behaviour: a "fill" on a section was accepted and then did nothing; now it says what to use instead
-        assertThat(errTool(secret, "update_nodes", base + q(revision(txt)) + ",\"updates\":[{\"nodeId\":" + q(secId) + ",\"fill\":\"#EAF4EA\"}]}"))
+        assertThat(errTool(secret, "update_nodes", base + q(etag(txt)) + ",\"updates\":[{\"nodeId\":" + q(secId) + ",\"fill\":\"#EAF4EA\"}]}"))
                 .contains("style_poster_node").contains("not a text block");
 
-        JsonNode themed = okTool(secret, "style_poster", base + q(revision(txt)) + ",\"theme\":\"Classic Teal\",\"backgroundColor\":\"#F4EFE6\","
+        JsonNode themed = okTool(secret, "style_poster", base + q(etag(txt)) + ",\"theme\":\"Classic Teal\",\"backgroundColor\":\"#F4EFE6\","
                 + "\"sectionBackground\":\"#FFF8EC\",\"textPadding\":0.3,\"textBackground\":\"#FFFFFF\"}");
         assertThat(themed.get("applied").toString()).contains("theme", "textPadding");
         assertThat(themed.get("sections").asInt()).isEqualTo(1);
@@ -1347,7 +1347,7 @@ class McpEndpointWebTest {
         assertThat(saved.at("/sceneGraph/nodes/" + secId + "/properties/fillColor").asText()).isEqualTo("#FFF8EC");
         assertThat(saved.at("/sceneGraph/nodes/" + blockId + "/properties/paddingLeft").asDouble()).isCloseTo(28.8, org.assertj.core.api.Assertions.within(1e-6));
 
-        JsonNode node = okTool(secret, "style_poster_node", base + q(revision(themed)) + ",\"nodes\":[{\"nodeId\":" + q(blockId)
+        JsonNode node = okTool(secret, "style_poster_node", base + q(etag(themed)) + ",\"nodes\":[{\"nodeId\":" + q(blockId)
                 + ",\"background\":\"#E8F1F2\",\"padding\":0.1},{\"nodeId\":" + q(secId) + ",\"contentMargin\":0.5}]}");
         assertThat(node.get("styled").size()).isEqualTo(2);
         saved = savedDocument(posterId);
@@ -1355,14 +1355,14 @@ class McpEndpointWebTest {
         assertThat(saved.at("/sceneGraph/nodes/" + secId + "/properties/contentMargin").asDouble()).isEqualTo(48.0);
 
         // nothing is saved when one item is wrong, and the reasons are specific
-        String rev = revision(node);
+        String rev = etag(node);
         assertThat(errTool(secret, "style_poster_node", base + q(rev) + ",\"nodes\":[{\"nodeId\":" + q(blockId) + ",\"padding\":0.2},{\"nodeId\":" + q(blockId) + ",\"headerColor\":\"#000000\"}]}"))
                 .contains("does not apply");
         errTool(secret, "style_poster", base + q(rev) + ",\"theme\":\"Neon Pink\"}");
         errTool(secret, "style_poster", base + q(rev) + "}");
         errTool(secret, "style_poster", base + q(rev) + ",\"textPadding\":5}");
-        errTool(secret, "style_poster", "{\"sketchId\":" + q(id("mine")) + ",\"revision\":" + q(revisionOf(secret, id("mine"))) + ",\"theme\":\"Navy Blue\"}");   // an illustration
-        assertThat(revisionOf(secret, posterId)).isEqualTo(rev);
+        errTool(secret, "style_poster", "{\"sketchId\":" + q(id("mine")) + ",\"etag\":" + q(etagOf(secret, id("mine"))) + ",\"theme\":\"Navy Blue\"}");   // an illustration
+        assertThat(etagOf(secret, posterId)).isEqualTo(rev);
     }
 
     @Test
@@ -1400,17 +1400,17 @@ class McpEndpointWebTest {
         assertThat(toolNames(createToken("[\"sketch:read\",\"sketch:write\"]"))).contains(writeTools.toArray(new String[0])).doesNotContain("remove_poster_node");
 
         String posterId = okTool(secret, "create_sketch", "{\"kind\":\"poster\",\"name\":\"Settings\"}").get("id").asText();
-        String base = "{\"sketchId\":" + q(posterId) + ",\"revision\":";
-        JsonNode a = okTool(secret, "add_poster_section", base + q(revisionOf(secret, posterId)) + ",\"header\":\"Background\"}");
-        JsonNode b = okTool(secret, "add_poster_section", base + q(revision(a)) + ",\"header\":\"Methods\",\"placement\":\"right\"}");
-        JsonNode c = okTool(secret, "add_poster_section", base + q(revision(b)) + ",\"header\":\"Results\",\"placement\":\"right\"}");
+        String base = "{\"sketchId\":" + q(posterId) + ",\"etag\":";
+        JsonNode a = okTool(secret, "add_poster_section", base + q(etagOf(secret, posterId)) + ",\"header\":\"Background\"}");
+        JsonNode b = okTool(secret, "add_poster_section", base + q(etag(a)) + ",\"header\":\"Methods\",\"placement\":\"right\"}");
+        JsonNode c = okTool(secret, "add_poster_section", base + q(etag(b)) + ",\"header\":\"Results\",\"placement\":\"right\"}");
         String methods = b.get("sectionId").asText();
         String results = c.get("sectionId").asText();
-        String rev = revision(c);
+        String rev = etag(c);
 
         // canvas bar: preset, then read it back
         JsonNode canvas = okTool(secret, "set_poster_canvas", base + q(rev) + ",\"preset\":\"A0-landscape\",\"backgroundColor\":\"#F4EFE6\"}");
-        rev = revision(canvas);
+        rev = etag(canvas);
         assertThat(canvas.get("widthPx").asDouble()).isCloseTo(4493.86, org.assertj.core.api.Assertions.within(0.01));
         assertThat(canvas.get("note").asText()).contains("do not scale");
         JsonNode saved = savedDocument(posterId);
@@ -1426,7 +1426,7 @@ class McpEndpointWebTest {
 
         // dividers
         JsonNode resized = okTool(secret, "resize_poster_sections", base + q(rev) + ",\"sectionId\":" + q(methods) + ",\"edge\":\"right\",\"toPct\":50}");
-        rev = revision(resized);
+        rev = etag(resized);
         assertThat(resized.get("sections").size()).isEqualTo(2);
         saved = savedDocument(posterId);
         assertThat(saved.at("/layoutState/" + methods + "/colSpan").asDouble()).isCloseTo(1.5, org.assertj.core.api.Assertions.within(1e-6));
@@ -1438,16 +1438,16 @@ class McpEndpointWebTest {
         // a picture with an attached caption, then block weights
         JsonNode img = okTool(secret, "add_poster_image", base + q(rev) + ",\"sectionId\":" + q(results) + ",\"fileId\":" + q(fileId) + "}");
         String imgId = img.get("blockId").asText();
-        JsonNode cap = okTool(secret, "attach_poster_caption", base + q(revision(img)) + ",\"imageId\":" + q(imgId) + ",\"text\":\"Fig. 1 Peak temperature\"}");
+        JsonNode cap = okTool(secret, "attach_poster_caption", base + q(etag(img)) + ",\"imageId\":" + q(imgId) + ",\"text\":\"Fig. 1 Peak temperature\"}");
         String capId = cap.get("captionId").asText();
-        assertThat(errTool(secret, "attach_poster_caption", base + q(revision(cap)) + ",\"imageId\":" + q(imgId) + "}")).contains("already has a caption");
+        assertThat(errTool(secret, "attach_poster_caption", base + q(etag(cap)) + ",\"imageId\":" + q(imgId) + "}")).contains("already has a caption");
         saved = savedDocument(posterId);
         assertThat(saved.at("/sceneGraph/nodes/" + capId + "/properties/imageId").asText()).isEqualTo(imgId);
-        rev = revision(cap);
+        rev = etag(cap);
 
         JsonNode weighed = okTool(secret, "resize_poster_blocks", base + q(rev) + ",\"sectionId\":" + q(results) + ",\"blocks\":[{\"nodeId\":" + q(imgId)
                 + ",\"weight\":4},{\"nodeId\":" + q(capId) + ",\"weight\":1}]}");
-        rev = revision(weighed);
+        rev = etag(weighed);
         assertThat(weighed.at("/blocks/0/sharePct").asDouble()).isCloseTo(80.0, org.assertj.core.api.Assertions.within(1e-6));
         assertThat(errTool(secret, "resize_poster_blocks", base + q(rev) + ",\"sectionId\":" + q(results) + ",\"blocks\":[{\"nodeId\":" + q(imgId) + ",\"weight\":4}]}")).contains("every block");
 
@@ -1466,10 +1466,10 @@ class McpEndpointWebTest {
         JsonNode styled = okTool(secret, "style_poster_node", base + q(rev) + ",\"nodes\":[{\"nodeId\":" + q(methods) + ",\"borderColor\":\"#1A3A8F\",\"borderWidth\":3,"
                 + "\"borderEdges\":[\"left\",\"right\"],\"borderInsets\":[{\"side\":\"left\",\"start\":10,\"end\":10}],\"sectionGap\":0.2,\"headerBorderWidth\":2},"
                 + "{\"nodeId\":" + q(imgId) + ",\"imageScale\":1.5,\"imageOffsetX\":25,\"imageOffsetY\":-10}]}");
-        rev = revision(styled);
+        rev = etag(styled);
         JsonNode texted = okTool(secret, "update_nodes", base + q(rev) + ",\"updates\":[{\"nodeId\":" + q(capId)
                 + ",\"fontStyle\":\"italic\",\"textDecoration\":\"underline\",\"lineHeight\":1.5,\"verticalAlign\":\"middle\",\"listStyle\":\"bullet\",\"align\":\"justify\",\"fontFamily\":\"Inter\"}]}");
-        rev = revision(texted);
+        rev = etag(texted);
         saved = savedDocument(posterId);
         assertThat(saved.at("/sceneGraph/nodes/" + methods + "/properties/borderEdges").toString()).isEqualTo("[\"left\",\"right\"]");
         assertThat(saved.at("/sceneGraph/nodes/" + methods + "/properties/borderLeftInsetStart").asDouble()).isEqualTo(10.0);
@@ -1487,7 +1487,7 @@ class McpEndpointWebTest {
 
         // change image: same frame, new picture, zoom and offset kept
         JsonNode swapped = okTool(secret, "add_poster_image", base + q(rev) + ",\"sectionId\":" + q(results) + ",\"replaceNodeId\":" + q(imgId) + ",\"fileId\":" + q(file2) + "}");
-        rev = revision(swapped);
+        rev = etag(swapped);
         assertThat(swapped.get("blockId").asText()).isEqualTo(imgId);
         saved = savedDocument(posterId);
         assertThat(saved.at("/sceneGraph/nodes/" + imgId + "/properties/url").asText()).isEqualTo("/api/s3/download/" + file2);
@@ -1497,20 +1497,20 @@ class McpEndpointWebTest {
         JsonNode bg = okTool(secret, "set_poster_background_image", base + q(rev) + ",\"fileId\":" + q(fileId) + "}");
         assertThat(savedDocument(posterId).get("backgroundImage").asText()).isEqualTo("/api/s3/download/" + fileId);
         assertThat(okTool(secret, "get_poster_settings", "{\"sketchId\":" + q(posterId) + "}").get("hasBackgroundImage").asBoolean()).isTrue();
-        assertThat(errTool(secret, "set_poster_background_image", base + q(revision(bg)) + "}")).contains("fileId");
-        bg = okTool(secret, "set_poster_background_image", base + q(revision(bg)) + ",\"action\":\"clear\"}");
+        assertThat(errTool(secret, "set_poster_background_image", base + q(etag(bg)) + "}")).contains("fileId");
+        bg = okTool(secret, "set_poster_background_image", base + q(etag(bg)) + ",\"action\":\"clear\"}");
         assertThat(savedDocument(posterId).has("backgroundImage")).isFalse();
-        rev = revision(bg);
+        rev = etag(bg);
 
         // delete: a header (and bring it back), then the picture takes its attached caption along
         JsonNode noHeader = okTool(secret, "remove_poster_node", base + q(rev) + ",\"nodeId\":" + q(methods + "-header") + "}");
-        rev = revision(noHeader);
+        rev = etag(noHeader);
         assertThat(noHeader.get("kind").asText()).isEqualTo("header");
         saved = savedDocument(posterId);
         assertThat(saved.at("/sceneGraph/nodes/" + methods + "-header").isMissingNode()).isTrue();
         assertThat(saved.at("/sceneGraph/nodes/" + methods + "/properties/headerHeight").asInt()).isZero();
         JsonNode headerBack = okTool(secret, "add_poster_header", base + q(rev) + ",\"sectionId\":" + q(methods) + ",\"header\":\"Methods v2\"}");
-        rev = revision(headerBack);
+        rev = etag(headerBack);
         saved = savedDocument(posterId);
         assertThat(saved.at("/sceneGraph/nodes/" + methods + "-header/properties/text").asText()).isEqualTo("Methods v2");
         assertThat(saved.at("/sceneGraph/nodes/" + methods + "/properties/headerHeight").asDouble()).isGreaterThan(0);
@@ -1527,10 +1527,10 @@ class McpEndpointWebTest {
         String secret = createToken("[\"sketch:read\",\"sketch:write\",\"sketch:delete\"]");
         assertThat(toolNames(createToken("[\"sketch:read\"]"))).doesNotContain("draw_paths");
         String sketchId = newIllustration(secret, "Pen");
-        String base = "{\"sketchId\":" + q(sketchId) + ",\"revision\":";
+        String base = "{\"sketchId\":" + q(sketchId) + ",\"etag\":";
 
         // pen anchors with a curved first segment, closed and filled; plus an open SVG stroke; scaled and moved
-        JsonNode drawn = okTool(secret, "draw_paths", base + q(revisionOf(secret, sketchId)) + ",\"paths\":["
+        JsonNode drawn = okTool(secret, "draw_paths", base + q(etagOf(secret, sketchId)) + ",\"paths\":["
                 + "{\"points\":[{\"x\":0,\"y\":0,\"outX\":20,\"outY\":-30},{\"x\":100,\"y\":0,\"inX\":-20,\"inY\":-30},{\"x\":50,\"y\":80}],"
                 + "\"closed\":\"yes\",\"fill\":\"#88CCAA\",\"stroke\":\"#224433\",\"strokeWidth\":3,\"x\":200,\"y\":100},"
                 + "{\"svgPath\":\"M 0 0 Q 25 -20 50 0 T 100 0\",\"scale\":2,\"x\":50,\"y\":300,\"dash\":6}]}");
@@ -1564,7 +1564,7 @@ class McpEndpointWebTest {
         assertThat(doc.at("/layers/0/sceneGraph/nodes/" + doc.at("/layers/0/sceneGraph/root").asText() + "/children").size()).isEqualTo(2);
 
         // an SVG with a hole becomes two strokes; grouped, they move as one object
-        String rev = drawn.get("revision").asText();
+        String rev = drawn.get("etag").asText();
         JsonNode grouped = okTool(secret, "draw_paths", base + q(rev) + ",\"group\":\"yes\",\"paths\":[{\"svgPath\":\"M 0 0 H 100 V 100 H 0 Z M 25 25 V 75 H 75 V 25 Z\",\"x\":400,\"y\":200,\"fill\":\"#FF000000\"}]}");
         assertThat(grouped.get("created").size()).isEqualTo(3);                                    // group + 2 strokes
         assertThat(grouped.at("/created/0/kind").asText()).isEqualTo("group");
@@ -1579,20 +1579,20 @@ class McpEndpointWebTest {
         assertThat(inner.at("/properties/fill").isNull()).as("#RRGGBB00 = no fill").isTrue();
 
         // drawn paths are ordinary nodes: update_nodes restyles and moves them but refuses the resize that would only change a number
-        rev = grouped.get("revision").asText();
+        rev = grouped.get("etag").asText();
         JsonNode styled = okTool(secret, "update_nodes", base + q(rev) + ",\"updates\":[{\"nodeId\":" + q(closedId) + ",\"fill\":\"#FFD166\",\"x\":260}]}");
         assertThat(savedDocument(sketchId).at(nodePath + closedId + "/properties/fill").asText()).isEqualTo("#FFD166");
-        assertThat(errTool(secret, "update_nodes", base + q(styled.get("revision").asText()) + ",\"updates\":[{\"nodeId\":" + q(closedId) + ",\"width\":300}]}"))
+        assertThat(errTool(secret, "update_nodes", base + q(styled.get("etag").asText()) + ",\"updates\":[{\"nodeId\":" + q(closedId) + ",\"width\":300}]}"))
                 .contains("draw_paths");
         assertThat(okTool(secret, "list_nodes", "{\"sketchId\":" + q(sketchId) + ",\"limit\":50}").toString()).contains(closedId).contains("path");
     }
 
     @Test
-    void thePenToolRefusesBadStrokesPostersAndStaleRevisionsAndSavesNothing() throws Exception {
+    void thePenToolRefusesBadStrokesPostersAndStaleEtagsAndSavesNothing() throws Exception {
         String secret = createToken("[\"sketch:read\",\"sketch:write\"]");
         String sketchId = newIllustration(secret, "Pen strict");
-        String rev = revisionOf(secret, sketchId);
-        String base = "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev);
+        String rev = etagOf(secret, sketchId);
+        String base = "{\"sketchId\":" + q(sketchId) + ",\"etag\":" + q(rev);
         String good = "{\"svgPath\":\"M 0 0 L 50 50\"}";
 
         assertThat(errTool(secret, "draw_paths", base + ",\"paths\":[" + good + ",{\"points\":[{\"x\":1,\"y\":1}]}]}")).contains("paths[1]").contains("two points");
@@ -1605,13 +1605,13 @@ class McpEndpointWebTest {
         errTool(secret, "draw_paths", base + ",\"paths\":[{\"svgPath\":\"M 0 0 L 5 5\",\"scale\":0}]}");
         errTool(secret, "draw_paths", base + ",\"paths\":[{\"svgPath\":\"M 0 0 L 5 5\",\"scale\":1000,\"x\":20000}]}");   // beyond the limit
         errTool(secret, "draw_paths", base + ",\"paths\":[]}");
-        assertThat(revisionOf(secret, sketchId)).as("nothing was saved by the failed calls").isEqualTo(rev);
+        assertThat(etagOf(secret, sketchId)).as("nothing was saved by the failed calls").isEqualTo(rev);
 
-        assertThat(errTool(secret, "draw_paths", "{\"sketchId\":" + q(sketchId) + ",\"revision\":\"stale\",\"paths\":[" + good + "]}")).contains("changed since you read it");
+        assertThat(errTool(secret, "draw_paths", "{\"sketchId\":" + q(sketchId) + ",\"etag\":\"stale\",\"paths\":[" + good + "]}")).contains("changed since you read it");
         String posterId = okTool(secret, "create_sketch", "{\"kind\":\"poster\",\"name\":\"P\"}").get("id").asText();
-        assertThat(errTool(secret, "draw_paths", "{\"sketchId\":" + q(posterId) + ",\"revision\":" + q(revisionOf(secret, posterId)) + ",\"paths\":[" + good + "]}"))
+        assertThat(errTool(secret, "draw_paths", "{\"sketchId\":" + q(posterId) + ",\"etag\":" + q(etagOf(secret, posterId)) + ",\"paths\":[" + good + "]}"))
                 .contains("no pen tool");
-        errTool(secret, "draw_paths", "{\"sketchId\":" + q(id("theirs")) + ",\"revision\":" + q(revisionOf(secret, id("mine"))) + ",\"paths\":[" + good + "]}");   // not editable by this user
+        errTool(secret, "draw_paths", "{\"sketchId\":" + q(id("theirs")) + ",\"etag\":" + q(etagOf(secret, id("mine"))) + ",\"paths\":[" + good + "]}");   // not editable by this user
     }
 
     // ---- proteins (PDB) ------------------------------------------------------------------------------------
@@ -1688,9 +1688,9 @@ class McpEndpointWebTest {
         proteinFixtures();
         String secret = proteinToken();
         String sketchId = newIllustration(secret, "Protein figure");
-        String base = "{\"sketchId\":" + q(sketchId) + ",\"revision\":";
+        String base = "{\"sketchId\":" + q(sketchId) + ",\"etag\":";
 
-        JsonNode placed = okTool(secret, "add_protein", base + q(revisionOf(secret, sketchId)) + ",\"pdbId\":\"1crn\",\"structureStyle\":\"ribbon\",\"colorStyle\":\"secondary-str\","
+        JsonNode placed = okTool(secret, "add_protein", base + q(etagOf(secret, sketchId)) + ",\"pdbId\":\"1crn\",\"structureStyle\":\"ribbon\",\"colorStyle\":\"secondary-str\","
                 + "\"rotateY\":45,\"x\":100,\"y\":60,\"width\":300}");
         assertThat(placed.get("saved").asBoolean()).isTrue();
         assertThat(placed.get("pdbId").asText()).isEqualTo("1CRN");
@@ -1719,7 +1719,7 @@ class McpEndpointWebTest {
 
         // restyle in place: only the colour is given, so everything else (style AND camera) is kept from the saved structure
         org.mockito.Mockito.clearInvocations(platform);
-        JsonNode updated = okTool(secret, "update_protein", base + q(placed.get("revision").asText()) + ",\"nodeId\":" + q(nodeId) + ",\"colorStyle\":\"chain\",\"borderStyle\":\"thin\"}");
+        JsonNode updated = okTool(secret, "update_protein", base + q(placed.get("etag").asText()) + ",\"nodeId\":" + q(nodeId) + ",\"colorStyle\":\"chain\",\"borderStyle\":\"thin\"}");
         assertThat(updated.get("imageFileId").asText()).isNotEqualTo(firstFile);
         assertThat(updated.get("width").asDouble()).isEqualTo(300.0);
         org.mockito.ArgumentCaptor<Map<String, Object>> body = org.mockito.ArgumentCaptor.forClass(Map.class);
@@ -1736,7 +1736,7 @@ class McpEndpointWebTest {
         assertThat(okTool(secret, "list_proteins", "{}").get("totalElements").asInt()).isEqualTo(2);   // the earlier picture is kept
 
         // deleting needs the exact id and an unused picture
-        String rev = updated.get("revision").asText();
+        String rev = updated.get("etag").asText();
         String secondId = updated.get("proteinId").asText();
         assertThat(errTool(secret, "delete_protein", "{\"proteinId\":" + q(secondId) + ",\"confirmName\":\"WRONG\"}")).contains("PDB id");
         assertThat(errTool(secret, "delete_protein", "{\"proteinId\":" + q(secondId) + ",\"confirmName\":\"1CRN\"}")).contains("used in 1 sketch");
@@ -1748,25 +1748,25 @@ class McpEndpointWebTest {
     }
 
     @Test
-    void proteinToolsRefuseWrongTargetsStaleRevisionsAndSomeoneElsesStructures() throws Exception {
+    void proteinToolsRefuseWrongTargetsStaleEtagsAndSomeoneElsesStructures() throws Exception {
         proteinFixtures();
         String secret = proteinToken();
         String sketchId = newIllustration(secret, "Strict");
-        String rev = revisionOf(secret, sketchId);
-        String base = "{\"sketchId\":" + q(sketchId) + ",\"revision\":";
+        String rev = etagOf(secret, sketchId);
+        String base = "{\"sketchId\":" + q(sketchId) + ",\"etag\":";
         int before = jdbc.queryForObject("SELECT count(*) FROM protein_recent", Integer.class);
 
         assertThat(errTool(secret, "add_protein", base + "\"stale\",\"pdbId\":\"1CRN\"}")).contains("changed since you read it");
         String posterId = okTool(secret, "create_sketch", "{\"kind\":\"poster\",\"name\":\"P\"}").get("id").asText();
-        assertThat(errTool(secret, "add_protein", "{\"sketchId\":" + q(posterId) + ",\"revision\":" + q(revisionOf(secret, posterId)) + ",\"pdbId\":\"1CRN\"}")).contains("illustration");
+        assertThat(errTool(secret, "add_protein", "{\"sketchId\":" + q(posterId) + ",\"etag\":" + q(etagOf(secret, posterId)) + ",\"pdbId\":\"1CRN\"}")).contains("illustration");
         errTool(secret, "add_protein", base + q(rev) + ",\"pdbId\":\"nope\"}");
-        errTool(secret, "add_protein", "{\"sketchId\":" + q(id("theirs")) + ",\"revision\":" + q(revisionOf(secret, id("mine"))) + ",\"pdbId\":\"1CRN\"}");
+        errTool(secret, "add_protein", "{\"sketchId\":" + q(id("theirs")) + ",\"etag\":" + q(etagOf(secret, id("mine"))) + ",\"pdbId\":\"1CRN\"}");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM protein_recent", Integer.class)).as("nothing was saved by the refused calls").isEqualTo(before);
 
         // a plain shape is not a protein
         JsonNode shape = okTool(secret, "add_shapes", base + q(rev) + ",\"shapes\":[{\"kind\":\"rect\",\"x\":0,\"y\":0,\"width\":50,\"height\":50}]}");
-        assertThat(errTool(secret, "update_protein", base + q(shape.get("revision").asText()) + ",\"nodeId\":" + q(shape.at("/added/0/id").asText()) + ",\"colorStyle\":\"chain\"}")).contains("not a protein");
-        errTool(secret, "update_protein", base + q(shape.get("revision").asText()) + ",\"nodeId\":\"nope\",\"colorStyle\":\"chain\"}");
+        assertThat(errTool(secret, "update_protein", base + q(shape.get("etag").asText()) + ",\"nodeId\":" + q(shape.at("/added/0/id").asText()) + ",\"colorStyle\":\"chain\"}")).contains("not a protein");
+        errTool(secret, "update_protein", base + q(shape.get("etag").asText()) + ",\"nodeId\":\"nope\",\"colorStyle\":\"chain\"}");
 
         // structures of another user can't be deleted
         jdbc.update("INSERT INTO files (id, user_id, category, bucket, path, size_mb, content_type, is_public, created_at, updated_at) VALUES (?,?,'PROTEIN','protein-assets','original/x.png',0.1,'image/png',false,now(),now())", id("pf"), id("u2"));
@@ -1783,12 +1783,12 @@ class McpEndpointWebTest {
         assertThat(toolNames(writer)).contains("move_slide", "duplicate_slide", "set_slide_background", "set_slide_size").doesNotContain("remove_slide");
 
         String sketchId = newIllustration(secret, "Deck");
-        String base = "{\"sketchId\":" + q(sketchId) + ",\"revision\":";
-        JsonNode s1 = okTool(secret, "add_slide", base + q(revisionOf(secret, sketchId)) + ",\"title\":\"Intro\"}");
-        JsonNode s2 = okTool(secret, "add_slide", base + q(s1.get("revision").asText()) + ",\"title\":\"Methods\"}");
-        JsonNode s3 = okTool(secret, "add_slide", base + q(s2.get("revision").asText()) + ",\"title\":\"Results\"}");
+        String base = "{\"sketchId\":" + q(sketchId) + ",\"etag\":";
+        JsonNode s1 = okTool(secret, "add_slide", base + q(etagOf(secret, sketchId)) + ",\"title\":\"Intro\"}");
+        JsonNode s2 = okTool(secret, "add_slide", base + q(s1.get("etag").asText()) + ",\"title\":\"Methods\"}");
+        JsonNode s3 = okTool(secret, "add_slide", base + q(s2.get("etag").asText()) + ",\"title\":\"Results\"}");
         String intro = s1.get("slideId").asText(), methods = s2.get("slideId").asText(), results = s3.get("slideId").asText();
-        String rev = s3.get("revision").asText();
+        String rev = s3.get("etag").asText();
 
         // the outline now shows each slide's settings
         JsonNode outline = okTool(secret, "get_sketch_outline", "{\"sketchId\":" + q(sketchId) + "}");
@@ -1800,26 +1800,26 @@ class McpEndpointWebTest {
         JsonNode moved = okTool(secret, "move_slide", base + q(rev) + ",\"slideId\":" + q(results) + ",\"position\":1}");
         assertThat(moved.get("movedTo").asInt()).isEqualTo(1);
         assertThat(moved.at("/slides/0/title").asText()).isEqualTo("Results");
-        moved = okTool(secret, "move_slide", base + q(moved.get("revision").asText()) + ",\"slideId\":" + q(results) + ",\"direction\":\"end\"}");
+        moved = okTool(secret, "move_slide", base + q(moved.get("etag").asText()) + ",\"slideId\":" + q(results) + ",\"direction\":\"end\"}");
         assertThat(moved.at("/slides/2/slideId").asText()).isEqualTo(results);
         JsonNode saved = savedDocument(sketchId);
         assertThat(saved.at("/layers/2/id").asText()).isEqualTo(results);
         assertThat(saved.at("/layers/2/order").asInt()).isEqualTo(2);
-        rev = moved.get("revision").asText();
+        rev = moved.get("etag").asText();
         assertThat(errTool(secret, "move_slide", base + q(rev) + ",\"slideId\":" + q(results) + ",\"direction\":\"down\"}")).contains("already last");
         assertThat(errTool(secret, "move_slide", base + q(rev) + ",\"slideId\":" + q(results) + "}")).contains("exactly one");
         errTool(secret, "move_slide", base + q(rev) + ",\"slideId\":" + q(results) + ",\"position\":99}");
 
         // duplicate a slide that has content, then change the copy only
         JsonNode drawn = okTool(secret, "add_shapes", base + q(rev) + ",\"slideId\":" + q(methods) + ",\"shapes\":[{\"kind\":\"rect\",\"x\":10,\"y\":10,\"width\":100,\"height\":50},{\"kind\":\"text\",\"x\":10,\"y\":80,\"text\":\"Hi\"}]}");
-        JsonNode dup = okTool(secret, "duplicate_slide", base + q(drawn.get("revision").asText()) + ",\"slideId\":" + q(methods) + ",\"title\":\"Methods B\"}");
+        JsonNode dup = okTool(secret, "duplicate_slide", base + q(drawn.get("etag").asText()) + ",\"slideId\":" + q(methods) + ",\"title\":\"Methods B\"}");
         String copyId = dup.get("newSlideId").asText();
         saved = savedDocument(sketchId);
         assertThat(saved.at("/layers/2/id").asText()).as("right after the original").isEqualTo(copyId);
         assertThat(saved.at("/layers/2/sceneGraph/nodes").size()).isEqualTo(3);
         String origNode = saved.at("/layers/1/sceneGraph/nodes/" + saved.at("/layers/1/sceneGraph/root").asText() + "/children/0").asText();   // the rect
         assertThat(saved.at("/layers/2/sceneGraph/nodes/" + origNode).isMissingNode()).as("fresh ids").isTrue();
-        rev = dup.get("revision").asText();
+        rev = dup.get("etag").asText();
 
         // colour of one slide, then of all; canvas size shifts content as asked
         JsonNode bg = okTool(secret, "set_slide_background", base + q(rev) + ",\"slideId\":" + q(copyId) + ",\"colour\":\"#FFF8EC\"}");
@@ -1827,38 +1827,38 @@ class McpEndpointWebTest {
         saved = savedDocument(sketchId);
         assertThat(saved.at("/layers/2/colour").asText()).isEqualTo("#FFF8EC");
         assertThat(saved.at("/layers/0/colour").asText()).isEqualTo("#FFFFFF");
-        assertThat(errTool(secret, "set_slide_background", base + q(bg.get("revision").asText()) + ",\"colour\":\"#000000\"}")).contains("slideId");
-        JsonNode all = okTool(secret, "set_slide_background", base + q(bg.get("revision").asText()) + ",\"colour\":\"#102030\",\"all\":\"yes\"}");
+        assertThat(errTool(secret, "set_slide_background", base + q(bg.get("etag").asText()) + ",\"colour\":\"#000000\"}")).contains("slideId");
+        JsonNode all = okTool(secret, "set_slide_background", base + q(bg.get("etag").asText()) + ",\"colour\":\"#102030\",\"all\":\"yes\"}");
         assertThat(all.get("slidesChanged").asInt()).isEqualTo(4);
 
-        JsonNode size = okTool(secret, "set_slide_size", base + q(all.get("revision").asText()) + ",\"preset\":\"Presentation 16:9\",\"keepContent\":\"center\"}");
+        JsonNode size = okTool(secret, "set_slide_size", base + q(all.get("etag").asText()) + ",\"preset\":\"Presentation 16:9\",\"keepContent\":\"center\"}");
         assertThat(size.get("width").asInt()).isEqualTo(1920);
         saved = savedDocument(sketchId);
         assertThat(saved.get("width").asInt()).isEqualTo(1920);
         assertThat(saved.at("/layers/3/width").asInt()).isEqualTo(1920);
         assertThat(saved.at("/layers/1/sceneGraph/nodes/" + origNode + "/transform/x").asDouble()).isEqualTo(10.0 + 480);
-        assertThat(errTool(secret, "set_slide_size", base + q(size.get("revision").asText()) + ",\"width\":800}")).contains("both");
-        assertThat(errTool(secret, "set_slide_size", base + q(size.get("revision").asText()) + ",\"preset\":\"A4 Document\",\"width\":800,\"height\":600}")).contains("not both");
-        errTool(secret, "set_slide_size", base + q(size.get("revision").asText()) + ",\"width\":50,\"height\":50}");
-        rev = size.get("revision").asText();
+        assertThat(errTool(secret, "set_slide_size", base + q(size.get("etag").asText()) + ",\"width\":800}")).contains("both");
+        assertThat(errTool(secret, "set_slide_size", base + q(size.get("etag").asText()) + ",\"preset\":\"A4 Document\",\"width\":800,\"height\":600}")).contains("not both");
+        errTool(secret, "set_slide_size", base + q(size.get("etag").asText()) + ",\"width\":50,\"height\":50}");
+        rev = size.get("etag").asText();
 
         // the rest of the canvas bar: units, aspect ratio, one slide only (it keeps its own size on reload), reset
         JsonNode inches = okTool(secret, "set_slide_size", base + q(rev) + ",\"width\":8.5,\"height\":11,\"unit\":\"in\"}");
         assertThat(inches.get("width").asInt()).isEqualTo(816);
         assertThat(inches.get("height").asInt()).isEqualTo(1056);
-        JsonNode ratio = okTool(secret, "set_slide_size", base + q(inches.get("revision").asText()) + ",\"aspectRatio\":\"16:9\",\"width\":1600}");
+        JsonNode ratio = okTool(secret, "set_slide_size", base + q(inches.get("etag").asText()) + ",\"aspectRatio\":\"16:9\",\"width\":1600}");
         assertThat(ratio.get("height").asInt()).isEqualTo(900);
-        JsonNode one = okTool(secret, "set_slide_size", base + q(ratio.get("revision").asText()) + ",\"applyTo\":\"slide\",\"slideId\":" + q(copyId) + ",\"preset\":\"Presentation 4:3\"}");
+        JsonNode one = okTool(secret, "set_slide_size", base + q(ratio.get("etag").asText()) + ",\"applyTo\":\"slide\",\"slideId\":" + q(copyId) + ",\"preset\":\"Presentation 4:3\"}");
         assertThat(one.get("appliedTo").asText()).contains(copyId);
         saved = savedDocument(sketchId);
         assertThat(saved.at("/layers/2/width").asInt()).isEqualTo(1024);
         assertThat(saved.at("/layers/0/width").asInt()).isEqualTo(1600);
         assertThat(saved.get("width").asInt()).as("the sketch-wide size stays").isEqualTo(1600);
-        assertThat(errTool(secret, "set_slide_size", base + q(one.get("revision").asText()) + ",\"applyTo\":\"slide\",\"preset\":\"Default\"}")).contains("slideId");
-        JsonNode reset = okTool(secret, "set_slide_size", base + q(one.get("revision").asText()) + ",\"preset\":\"Default\"}");
+        assertThat(errTool(secret, "set_slide_size", base + q(one.get("etag").asText()) + ",\"applyTo\":\"slide\",\"preset\":\"Default\"}")).contains("slideId");
+        JsonNode reset = okTool(secret, "set_slide_size", base + q(one.get("etag").asText()) + ",\"preset\":\"Default\"}");
         assertThat(reset.get("width").asInt()).isEqualTo(960);
         assertThat(savedDocument(sketchId).at("/layers/2/width").asInt()).as("applyTo all also resets the slide that had its own size").isEqualTo(960);
-        rev = reset.get("revision").asText();
+        rev = reset.get("etag").asText();
 
         // removing needs the delete scope and the exact title; it leaves the others in order
         assertThat(errTool(writer, "remove_slide", base + q(rev) + ",\"slideId\":" + q(copyId) + ",\"confirmTitle\":\"Methods B\"}")).contains("sketch:delete");
@@ -1869,36 +1869,36 @@ class McpEndpointWebTest {
         assertThat(savedDocument(sketchId).get("layers").size()).isEqualTo(3);
         assertThat(intro).isNotBlank();
 
-        // posters have no slides, and a stale revision changes nothing
+        // posters have no slides, and a stale etag changes nothing
         String posterId = okTool(secret, "create_sketch", "{\"kind\":\"poster\",\"name\":\"P\"}").get("id").asText();
-        assertThat(errTool(secret, "move_slide", "{\"sketchId\":" + q(posterId) + ",\"revision\":" + q(revisionOf(secret, posterId)) + ",\"slideId\":\"x\",\"position\":1}")).contains("no slides");
+        assertThat(errTool(secret, "move_slide", "{\"sketchId\":" + q(posterId) + ",\"etag\":" + q(etagOf(secret, posterId)) + ",\"slideId\":\"x\",\"position\":1}")).contains("no slides");
         assertThat(errTool(secret, "set_slide_size", base + "\"stale\",\"width\":800,\"height\":600}")).contains("changed since you read it");
     }
 
     @Test
-    void posterToolsEnforceScopesRevisionsAndSketchTypes() throws Exception {
+    void posterToolsEnforceScopesEtagsAndSketchTypes() throws Exception {
         String writer = createToken("[\"sketch:read\",\"sketch:write\"]");
         String posterId = okTool(writer, "create_sketch", "{\"kind\":\"poster\",\"name\":\"P\"}").get("id").asText();
-        String rev = revisionOf(writer, posterId);
+        String rev = etagOf(writer, posterId);
         assertThat(toolNames(writer)).contains("add_poster_section", "add_poster_text").doesNotContain("remove_poster_node");
-        assertThat(errTool(writer, "remove_poster_node", "{\"sketchId\":" + q(posterId) + ",\"revision\":" + q(rev) + ",\"nodeId\":\"x\"}")).contains("sketch:delete");
+        assertThat(errTool(writer, "remove_poster_node", "{\"sketchId\":" + q(posterId) + ",\"etag\":" + q(rev) + ",\"nodeId\":\"x\"}")).contains("sketch:delete");
 
-        // stale revision
-        okTool(writer, "add_poster_section", "{\"sketchId\":" + q(posterId) + ",\"revision\":" + q(rev) + "}");
-        assertThat(errTool(writer, "add_poster_section", "{\"sketchId\":" + q(posterId) + ",\"revision\":" + q(rev) + "}")).contains("changed since you read it");
+        // stale etag
+        okTool(writer, "add_poster_section", "{\"sketchId\":" + q(posterId) + ",\"etag\":" + q(rev) + "}");
+        assertThat(errTool(writer, "add_poster_section", "{\"sketchId\":" + q(posterId) + ",\"etag\":" + q(rev) + "}")).contains("changed since you read it");
 
         // illustrations are refused (and vice versa: the illustration tools refuse posters, tested elsewhere)
         String ill = newIllustration(writer, "Not a poster");
-        assertThat(errTool(writer, "add_poster_section", "{\"sketchId\":" + q(ill) + ",\"revision\":" + q(revisionOf(writer, ill)) + "}")).contains("only works on posters");
+        assertThat(errTool(writer, "add_poster_section", "{\"sketchId\":" + q(ill) + ",\"etag\":" + q(etagOf(writer, ill)) + "}")).contains("only works on posters");
 
         // bad inputs
-        String r2 = revisionOf(writer, posterId);
-        errTool(writer, "add_poster_section", "{\"sketchId\":" + q(posterId) + ",\"revision\":" + q(r2) + ",\"placement\":\"diagonal\"}");
-        errTool(writer, "add_poster_section", "{\"sketchId\":" + q(posterId) + ",\"revision\":" + q(r2) + ",\"nextTo\":\"no-such-section\"}");
-        errTool(writer, "add_poster_section", "{\"sketchId\":" + q(posterId) + ",\"revision\":" + q(r2) + ",\"header\":" + q("x".repeat(121)) + "}");
-        errTool(writer, "add_poster_text", "{\"sketchId\":" + q(posterId) + ",\"revision\":" + q(r2) + ",\"sectionId\":\"root\",\"text\":\"x\"}");
-        errTool(writer, "add_poster_text", "{\"sketchId\":" + q(posterId) + ",\"revision\":" + q(r2) + ",\"sectionId\":\"s\",\"text\":" + q("x".repeat(4001)) + "}");
-        assertThat(revisionOf(writer, posterId)).as("nothing was saved by the failed calls").isEqualTo(r2);
+        String r2 = etagOf(writer, posterId);
+        errTool(writer, "add_poster_section", "{\"sketchId\":" + q(posterId) + ",\"etag\":" + q(r2) + ",\"placement\":\"diagonal\"}");
+        errTool(writer, "add_poster_section", "{\"sketchId\":" + q(posterId) + ",\"etag\":" + q(r2) + ",\"nextTo\":\"no-such-section\"}");
+        errTool(writer, "add_poster_section", "{\"sketchId\":" + q(posterId) + ",\"etag\":" + q(r2) + ",\"header\":" + q("x".repeat(121)) + "}");
+        errTool(writer, "add_poster_text", "{\"sketchId\":" + q(posterId) + ",\"etag\":" + q(r2) + ",\"sectionId\":\"root\",\"text\":\"x\"}");
+        errTool(writer, "add_poster_text", "{\"sketchId\":" + q(posterId) + ",\"etag\":" + q(r2) + ",\"sectionId\":\"s\",\"text\":" + q("x".repeat(4001)) + "}");
+        assertThat(etagOf(writer, posterId)).as("nothing was saved by the failed calls").isEqualTo(r2);
     }
 
     @Test
@@ -1906,9 +1906,9 @@ class McpEndpointWebTest {
         jdbc.update("INSERT INTO sketch_shares (id, sketch_id, shared_with_user_id, permission, shared_by_user_id, created_at) "
                 + "VALUES (?,?,?, 'VIEW', ?, now())", UUID.randomUUID().toString(), id("theirs"), id("u1"), id("u2"));
         String secret = createToken("[\"sketch:read\",\"sketch:write\",\"sketch:delete\"]");
-        String rev = revisionOf(secret, id("theirs"));      // "Theirs" is a poster (type 3)
-        assertThat(errTool(secret, "add_poster_section", "{\"sketchId\":" + q(id("theirs")) + ",\"revision\":" + q(rev) + "}")).contains("view access");
-        assertThat(errTool(secret, "remove_poster_node", "{\"sketchId\":" + q(id("theirs")) + ",\"revision\":" + q(rev) + ",\"nodeId\":\"x\"}")).contains("view access");
+        String rev = etagOf(secret, id("theirs"));      // "Theirs" is a poster (type 3)
+        assertThat(errTool(secret, "add_poster_section", "{\"sketchId\":" + q(id("theirs")) + ",\"etag\":" + q(rev) + "}")).contains("view access");
+        assertThat(errTool(secret, "remove_poster_node", "{\"sketchId\":" + q(id("theirs")) + ",\"etag\":" + q(rev) + ",\"nodeId\":\"x\"}")).contains("view access");
     }
 
     // ---- poster preview ------------------------------------------------------------------------------
@@ -1922,8 +1922,8 @@ class McpEndpointWebTest {
         assertThat(toolNames(reader)).contains("render_poster").doesNotContain("add_poster_image", "add_image");
 
         String posterId = okTool(secret, "create_sketch", "{\"kind\":\"poster\",\"name\":\"Preview me\"}").get("id").asText();
-        String rev = revisionOf(secret, posterId);
-        rev = revision(okTool(secret, "add_poster_section", "{\"sketchId\":" + q(posterId) + ",\"revision\":" + q(rev) + ",\"header\":\"Methods\"}"));
+        String rev = etagOf(secret, posterId);
+        rev = etag(okTool(secret, "add_poster_section", "{\"sketchId\":" + q(posterId) + ",\"etag\":" + q(rev) + ",\"header\":\"Methods\"}"));
 
         JsonNode r = callTool(reader, "render_poster", "{\"sketchId\":" + q(posterId) + "}");
         assertThat(r.at("/result/isError").asBoolean()).as(text(r)).isFalse();
@@ -1982,13 +1982,13 @@ class McpEndpointWebTest {
         String fileId = upload(id("u1"), "UPLOAD", "image/png", tinyPng());   // 8 x 6 px
         String secret = picturesToken();
         String sketchId = newIllustration(secret, "With picture");
-        String rev = revisionOf(secret, sketchId);
-        okTool(secret, "add_slide", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev) + "}");   // the first slide
-        rev = revisionOf(secret, sketchId);
-        okTool(secret, "add_slide", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev) + "}");   // two slides now
+        String rev = etagOf(secret, sketchId);
+        okTool(secret, "add_slide", "{\"sketchId\":" + q(sketchId) + ",\"etag\":" + q(rev) + "}");   // the first slide
+        rev = etagOf(secret, sketchId);
+        okTool(secret, "add_slide", "{\"sketchId\":" + q(sketchId) + ",\"etag\":" + q(rev) + "}");   // two slides now
 
-        rev = revisionOf(secret, sketchId);
-        JsonNode placed = okTool(secret, "add_image", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev) + ",\"fileId\":" + q(fileId)
+        rev = etagOf(secret, sketchId);
+        JsonNode placed = okTool(secret, "add_image", "{\"sketchId\":" + q(sketchId) + ",\"etag\":" + q(rev) + ",\"fileId\":" + q(fileId)
                 + ",\"x\":100,\"y\":50,\"width\":200}");
         assertThat(placed.get("saved").asBoolean()).isTrue();
         assertThat(placed.get("width").asDouble()).isEqualTo(200.0);
@@ -2016,7 +2016,7 @@ class McpEndpointWebTest {
         String fileId = upload(id("u1"), "UPLOAD", "image/png", out.toByteArray());
         String secret = picturesToken();
         String sketchId = newIllustration(secret, "Big picture");
-        JsonNode placed = okTool(secret, "add_image", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(revisionOf(secret, sketchId)) + ",\"fileId\":" + q(fileId) + "}");
+        JsonNode placed = okTool(secret, "add_image", "{\"sketchId\":" + q(sketchId) + ",\"etag\":" + q(etagOf(secret, sketchId)) + ",\"fileId\":" + q(fileId) + "}");
         assertThat(placed.get("width").asDouble()).isEqualTo(480.0);
         assertThat(placed.get("height").asDouble()).isEqualTo(240.0);
     }
@@ -2025,8 +2025,8 @@ class McpEndpointWebTest {
     void placingAnImageRefusesFilesThatAreNotTheCallersImagesAndBadSourceCombinations() throws Exception {
         String secret = picturesToken();
         String sketchId = newIllustration(secret, "Strict");
-        String rev = revisionOf(secret, sketchId);
-        String base = "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev);
+        String rev = etagOf(secret, sketchId);
+        String base = "{\"sketchId\":" + q(sketchId) + ",\"etag\":" + q(rev);
         int before = fileCount();
 
         errTool(secret, "add_image", base + "}");                                                                 // no source
@@ -2043,15 +2043,15 @@ class McpEndpointWebTest {
         assertThat(errTool(secret, "add_image", base + ",\"fileId\":" + q(upload(id("u1"), "UPLOAD", "image/png", tinyPng())) + ",\"dpi\":9000}")).isNotBlank();
 
         String ok = upload(id("u1"), "UPLOAD", "image/png", tinyPng());
-        assertThat(errTool(secret, "add_image", "{\"sketchId\":" + q(sketchId) + ",\"revision\":\"stale\",\"fileId\":" + q(ok) + "}")).contains("changed since you read it");
-        assertThat(errTool(secret, "add_image", "{\"sketchId\":" + q(id("theirs")) + ",\"revision\":" + q(rev) + ",\"fileId\":" + q(ok) + "}")).isNotBlank();
+        assertThat(errTool(secret, "add_image", "{\"sketchId\":" + q(sketchId) + ",\"etag\":\"stale\",\"fileId\":" + q(ok) + "}")).contains("changed since you read it");
+        assertThat(errTool(secret, "add_image", "{\"sketchId\":" + q(id("theirs")) + ",\"etag\":" + q(rev) + ",\"fileId\":" + q(ok) + "}")).isNotBlank();
         assertThat(fileCount()).as("no stray files were created by refused calls (only the uploads this test made)").isEqualTo(before + 5);
-        assertThat(revisionOf(secret, sketchId)).as("nothing saved").isEqualTo(rev);
+        assertThat(etagOf(secret, sketchId)).as("nothing saved").isEqualTo(rev);
 
         // a poster is refused by the illustration tool and vice versa
         String posterId = okTool(secret, "create_sketch", "{\"kind\":\"poster\",\"name\":\"P\"}").get("id").asText();
-        assertThat(errTool(secret, "add_image", "{\"sketchId\":" + q(posterId) + ",\"revision\":" + q(revisionOf(secret, posterId)) + ",\"fileId\":" + q(ok) + "}")).contains("add_poster_image");
-        assertThat(errTool(secret, "add_poster_image", "{\"sketchId\":" + q(sketchId) + ",\"revision\":" + q(rev) + ",\"sectionId\":\"s\",\"fileId\":" + q(ok) + "}")).contains("add_image");
+        assertThat(errTool(secret, "add_image", "{\"sketchId\":" + q(posterId) + ",\"etag\":" + q(etagOf(secret, posterId)) + ",\"fileId\":" + q(ok) + "}")).contains("add_poster_image");
+        assertThat(errTool(secret, "add_poster_image", "{\"sketchId\":" + q(sketchId) + ",\"etag\":" + q(rev) + ",\"sectionId\":\"s\",\"fileId\":" + q(ok) + "}")).contains("add_image");
     }
 
     @Test
@@ -2059,10 +2059,10 @@ class McpEndpointWebTest {
         when(platform.renderSlide(org.mockito.ArgumentMatchers.any(), anyString(), org.mockito.ArgumentMatchers.anyDouble())).thenReturn(tinyPng());
         String secret = picturesToken();
         String sketchId = newIllustration(secret, "Target");
-        String base = "{\"sketchId\":" + q(sketchId) + ",\"revision\":";
+        String base = "{\"sketchId\":" + q(sketchId) + ",\"etag\":";
         int before = fileCount();
 
-        JsonNode placed = okTool(secret, "add_image", base + q(revisionOf(secret, sketchId)) + ",\"sourceSketchId\":" + q(id("mine")) + ",\"sourceSlideId\":\"s1\",\"dpi\":150,\"width\":300}");
+        JsonNode placed = okTool(secret, "add_image", base + q(etagOf(secret, sketchId)) + ",\"sourceSketchId\":" + q(id("mine")) + ",\"sourceSlideId\":\"s1\",\"dpi\":150,\"width\":300}");
         assertThat(placed.get("source").asText()).isEqualTo("slide");
         assertThat(fileCount()).isEqualTo(before + 1);                                   // one new, independent picture
         String newFile = placed.get("fileId").asText();
@@ -2077,7 +2077,7 @@ class McpEndpointWebTest {
 
         // somebody else's illustration (shared with nobody) cannot be imported, and unknown slides are reported
         jdbc.update("INSERT INTO sketches (id, name, type, owner_user_id, created_at, updated_at) VALUES (?,?,1,?,now(),now())", id("private"), "Private", id("u2"));
-        String rev = revisionOf(secret, sketchId);
+        String rev = etagOf(secret, sketchId);
         errTool(secret, "add_image", base + q(rev) + ",\"sourceSketchId\":" + q(id("private")) + ",\"sourceSlideId\":\"s1\"}");
         errTool(secret, "add_image", base + q(rev) + ",\"sourceSketchId\":" + q(id("mine")) + ",\"sourceSlideId\":\"nope\"}");
         errTool(secret, "add_image", base + q(rev) + ",\"sourceSketchId\":" + q(id("theirs")) + ",\"sourceSlideId\":\"s1\"}");   // a poster is not an illustration
@@ -2087,19 +2087,26 @@ class McpEndpointWebTest {
     @Test
     void aGraphCanBeImportedAsAPictureRedrawnOrFromItsSavedPreview() throws Exception {
         when(platform.renderChart(anyString(), org.mockito.ArgumentMatchers.anyMap(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(tinyPng());
+        when(platform.renderChart(anyString(), org.mockito.ArgumentMatchers.anyMap(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.any())).thenReturn(tinyPng());
         datasetWithRows(id("ds"), id("mine"), id("u1"), "[{\"G\":\"a\",\"V\":\"1\"},{\"G\":\"b\",\"V\":\"2\"}]", "G", "category", "V", "number");
         String secret = picturesToken();
         String graphId = okTool(secret, "create_graph", "{\"datasetId\":" + q(id("ds")) + ",\"name\":\"Bars\",\"chartType\":\"column\",\"xAxis\":\"G\",\"yAxes\":[\"V\"]}").get("id").asText();
         String sketchId = newIllustration(secret, "Figure");
-        String base = "{\"sketchId\":" + q(sketchId) + ",\"revision\":";
+        String base = "{\"sketchId\":" + q(sketchId) + ",\"etag\":";
 
         // "redraw" draws at the requested dpi (create_graph already stored a preview, which "saved" uses below)
-        JsonNode redrawn = okTool(secret, "add_image", base + q(revisionOf(secret, sketchId)) + ",\"graphId\":" + q(graphId) + ",\"dpi\":120}");
+        JsonNode redrawn = okTool(secret, "add_image", base + q(etagOf(secret, sketchId)) + ",\"graphId\":" + q(graphId) + ",\"dpi\":120}");
         assertThat(redrawn.get("source").asText()).contains("redrawn");
-        org.mockito.Mockito.verify(platform).renderChart(org.mockito.ArgumentMatchers.eq("bar"), org.mockito.ArgumentMatchers.anyMap(), org.mockito.ArgumentMatchers.eq(120));
+        // an illustration placement draws the chart for the size it will be placed at (480 px wide when not given): the figure is 5 in wide
+        org.mockito.ArgumentCaptor<com.scisketch.render.service.PlatformRenderClient.ChartFigure> figure = org.mockito.ArgumentCaptor.forClass(com.scisketch.render.service.PlatformRenderClient.ChartFigure.class);
+        org.mockito.Mockito.verify(platform).renderChart(org.mockito.ArgumentMatchers.eq("bar"), org.mockito.ArgumentMatchers.anyMap(), org.mockito.ArgumentMatchers.eq(120), figure.capture());
+        assertThat(figure.getValue().widthIn()).isEqualTo(5.0);
+        assertThat(figure.getValue().heightIn()).isNull();
+        assertThat(figure.getValue().showTitle()).isTrue();
+        assertThat(redrawn.get("source").asText()).contains("480 px placement");
 
         okTool(secret, "save_graph_preview", "{\"graphId\":" + q(graphId) + "}");
-        JsonNode saved = okTool(secret, "add_image", base + q(redrawn.get("revision").asText()) + ",\"graphId\":" + q(graphId) + ",\"graphImage\":\"saved\"}");
+        JsonNode saved = okTool(secret, "add_image", base + q(redrawn.get("etag").asText()) + ",\"graphId\":" + q(graphId) + ",\"graphImage\":\"saved\"}");
         assertThat(saved.get("source").asText()).contains("saved");
         assertThat(jdbc.queryForObject("SELECT category FROM files WHERE id = ?", String.class, saved.get("fileId").asText())).isEqualTo("UPLOAD");
 
@@ -2107,7 +2114,66 @@ class McpEndpointWebTest {
         datasetWithRows(id("ds2"), id("theirs"), id("u2"), "[{\"A\":\"1\",\"B\":\"2\"}]", "A", "number", "B", "number");
         jdbc.update("INSERT INTO graphs (id, name, type, dataset_id, created_at, updated_at) VALUES (?,?,?,?,now(),now())", id("g2"), "Theirs", "scatter", id("ds2"));
         jdbc.update("INSERT INTO graph_configs (graph_id, x_axis, y_axes, data_layout) VALUES (?,?,?,?)", id("g2"), "A", "[\"B\"]", "long");
-        errTool(secret, "add_image", base + q(saved.get("revision").asText()) + ",\"graphId\":" + q(id("g2")) + "}");
+        errTool(secret, "add_image", base + q(saved.get("etag").asText()) + ",\"graphId\":" + q(id("g2")) + "}");
+    }
+
+    @Test
+    void aChartIsDrawnForItsPlacementSoItsTextKeepsItsSizeAndTheTitleCanBeLeftOut() throws Exception {
+        when(platform.renderChart(anyString(), org.mockito.ArgumentMatchers.anyMap(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(tinyPng());
+        when(platform.renderChart(anyString(), org.mockito.ArgumentMatchers.anyMap(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.any())).thenReturn(tinyPng());
+        datasetWithRows(id("ds"), id("mine"), id("u1"), "[{\"G\":\"a\",\"V\":\"1\"},{\"G\":\"b\",\"V\":\"2\"}]", "G", "category", "V", "number");
+        String secret = picturesToken();
+        String graphId = okTool(secret, "create_graph", "{\"datasetId\":" + q(id("ds")) + ",\"name\":\"Bars\",\"chartType\":\"column\",\"xAxis\":\"G\",\"yAxes\":[\"V\"]}").get("id").asText();
+        String sketchId = newIllustration(secret, "Figure");
+        String base = "{\"sketchId\":" + q(sketchId) + ",\"etag\":";
+        org.mockito.ArgumentCaptor<com.scisketch.render.service.PlatformRenderClient.ChartFigure> figure = org.mockito.ArgumentCaptor.forClass(com.scisketch.render.service.PlatformRenderClient.ChartFigure.class);
+        org.mockito.Mockito.clearInvocations(platform);
+
+        // width + height: the figure is that box (px / 96 inches); the picture (8x6 px here) is placed INSIDE the box with its own proportions
+        JsonNode boxed = okTool(secret, "add_image", base + q(etagOf(secret, sketchId)) + ",\"graphId\":" + q(graphId) + ",\"width\":960,\"height\":400,\"showChartTitle\":\"no\"}");
+        org.mockito.Mockito.verify(platform).renderChart(anyString(), org.mockito.ArgumentMatchers.anyMap(), org.mockito.ArgumentMatchers.anyInt(), figure.capture());
+        assertThat(figure.getValue().widthIn()).isEqualTo(10.0);
+        assertThat(figure.getValue().heightIn()).isCloseTo(400 / 96.0, org.assertj.core.data.Offset.offset(1e-9));
+        assertThat(figure.getValue().showTitle()).isFalse();
+        assertThat(boxed.get("height").asDouble()).isEqualTo(400.0);
+        assertThat(boxed.get("width").asDouble()).isEqualTo(400 * 8 / 6.0, org.assertj.core.data.Offset.offset(1e-6));   // 4:3 picture inside a 960x400 box
+
+        // width only: height follows; height only: the figure is drawn by its height
+        org.mockito.Mockito.clearInvocations(platform);
+        okTool(secret, "add_image", base + q(boxed.get("etag").asText()) + ",\"graphId\":" + q(graphId) + ",\"width\":540}");
+        org.mockito.Mockito.verify(platform).renderChart(anyString(), org.mockito.ArgumentMatchers.anyMap(), org.mockito.ArgumentMatchers.anyInt(), figure.capture());
+        assertThat(figure.getValue().widthIn()).isEqualTo(5.625);
+        assertThat(figure.getValue().heightIn()).isNull();
+        org.mockito.Mockito.clearInvocations(platform);
+        String etag = etagOf(secret, sketchId);
+        okTool(secret, "add_image", base + q(etag) + ",\"graphId\":" + q(graphId) + ",\"height\":300}");
+        org.mockito.Mockito.verify(platform).renderChart(anyString(), org.mockito.ArgumentMatchers.anyMap(), org.mockito.ArgumentMatchers.anyInt(), figure.capture());
+        assertThat(figure.getValue().widthIn()).isNull();
+        assertThat(figure.getValue().heightIn()).isEqualTo(3.125);
+
+        // native keeps the old behaviour (the chart's own size, scaled down); hiding the title still applies
+        org.mockito.Mockito.clearInvocations(platform);
+        okTool(secret, "add_image", base + q(etagOf(secret, sketchId)) + ",\"graphId\":" + q(graphId) + ",\"graphFit\":\"native\"}");
+        org.mockito.Mockito.verify(platform).renderChart(anyString(), org.mockito.ArgumentMatchers.anyMap(), org.mockito.ArgumentMatchers.anyInt());
+        org.mockito.Mockito.verify(platform, org.mockito.Mockito.never()).renderChart(anyString(), org.mockito.ArgumentMatchers.anyMap(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.any());
+        org.mockito.Mockito.clearInvocations(platform);
+        okTool(secret, "add_image", base + q(etagOf(secret, sketchId)) + ",\"graphId\":" + q(graphId) + ",\"graphFit\":\"native\",\"showChartTitle\":\"no\"}");
+        org.mockito.Mockito.verify(platform).renderChart(anyString(), org.mockito.ArgumentMatchers.anyMap(), org.mockito.ArgumentMatchers.anyInt(), figure.capture());
+        assertThat(figure.getValue().widthIn()).isNull();
+        assertThat(figure.getValue().showTitle()).isFalse();
+
+        // render_graph previews the very same drawing
+        org.mockito.Mockito.clearInvocations(platform);
+        JsonNode r = callTool(secret, "render_graph", "{\"graphId\":" + q(graphId) + ",\"placeWidth\":540,\"showChartTitle\":\"no\"}");
+        assertThat(r.at("/result/isError").asBoolean()).isFalse();
+        org.mockito.Mockito.verify(platform).renderChart(anyString(), org.mockito.ArgumentMatchers.anyMap(), org.mockito.ArgumentMatchers.anyInt(), figure.capture());
+        assertThat(figure.getValue().widthIn()).isEqualTo(5.625);
+        assertThat(figure.getValue().showTitle()).isFalse();
+        assertThat(r.at("/result/content/1/text").asText()).contains("540 px wide").contains("title left out");
+        // without any of it, render_graph is exactly what it was
+        org.mockito.Mockito.clearInvocations(platform);
+        okTool(secret, "render_graph", "{\"graphId\":" + q(graphId) + "}");
+        org.mockito.Mockito.verify(platform).renderChart(anyString(), org.mockito.ArgumentMatchers.anyMap(), org.mockito.ArgumentMatchers.anyInt());
     }
 
     @Test
@@ -2116,11 +2182,11 @@ class McpEndpointWebTest {
         String fileId = upload(id("u1"), "UPLOAD", "image/png", tinyPng());
         String secret = picturesToken();
         String posterId = okTool(secret, "create_sketch", "{\"kind\":\"poster\",\"name\":\"Pictures\"}").get("id").asText();
-        String base = "{\"sketchId\":" + q(posterId) + ",\"revision\":";
-        JsonNode sec = okTool(secret, "add_poster_section", base + q(revisionOf(secret, posterId)) + ",\"header\":\"Results\"}");
+        String base = "{\"sketchId\":" + q(posterId) + ",\"etag\":";
+        JsonNode sec = okTool(secret, "add_poster_section", base + q(etagOf(secret, posterId)) + ",\"header\":\"Results\"}");
         String sectionId = sec.get("sectionId").asText();
 
-        JsonNode img = okTool(secret, "add_poster_image", base + q(revision(sec)) + ",\"sectionId\":" + q(sectionId) + ",\"fileId\":" + q(fileId) + ",\"fit\":\"cover\"}");
+        JsonNode img = okTool(secret, "add_poster_image", base + q(etag(sec)) + ",\"sectionId\":" + q(sectionId) + ",\"fileId\":" + q(fileId) + ",\"fit\":\"cover\"}");
         String blockId = img.get("blockId").asText();
         assertThat(blockId).startsWith("imageContainer-");
         JsonNode saved = savedDocument(posterId);
@@ -2136,7 +2202,7 @@ class McpEndpointWebTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM sketch_file_refs WHERE sketch_id = ? AND file_id = ?", Integer.class, posterId, fileId)).isEqualTo(1);
 
         // a text block beside it shares the section; list_nodes reports the picture's frame
-        JsonNode cap = okTool(secret, "add_poster_text", base + q(img.get("revision").asText()) + ",\"sectionId\":" + q(sectionId) + ",\"text\":\"Figure 1\",\"kind\":\"caption\"}");
+        JsonNode cap = okTool(secret, "add_poster_text", base + q(img.get("etag").asText()) + ",\"sectionId\":" + q(sectionId) + ",\"text\":\"Figure 1\",\"kind\":\"caption\"}");
         assertThat(okTool(secret, "list_nodes", "{\"sketchId\":" + q(posterId) + ",\"limit\":100}").toString()).contains(blockId);
 
         // the preview tool draws it (the renderer receives the picture reference)
@@ -2146,7 +2212,7 @@ class McpEndpointWebTest {
         assertThat(JSON.valueToTree(scene.getValue()).toString()).contains(fileId);
 
         // bad targets
-        String rev = cap.get("revision").asText();
+        String rev = cap.get("etag").asText();
         errTool(secret, "add_poster_image", base + q(rev) + ",\"sectionId\":\"root\",\"fileId\":" + q(fileId) + "}");
         errTool(secret, "add_poster_image", base + q(rev) + ",\"sectionId\":" + q(sectionId) + ",\"fileId\":" + q(fileId) + ",\"fit\":\"stretch\"}");
 
@@ -2182,14 +2248,14 @@ class McpEndpointWebTest {
     @Test
     void everyDeleteToolNeedsADeleteScopeAndAConfirmName() {
         List<McpTool> deleters = registry.all().stream().filter(t -> t.name().startsWith("delete_")).toList();
-        assertThat(deleters.stream().map(McpTool::name)).containsExactlyInAnyOrder("delete_sketch", "delete_folder", "delete_dataset", "delete_graph", "delete_protein");
+        assertThat(deleters.stream().map(McpTool::name)).containsExactlyInAnyOrder("delete_sketch", "delete_folder", "delete_dataset", "delete_graph", "delete_protein", "delete_revision");
         for (McpTool t : deleters) {
             assertThat(t.scope()).as(t.name()).endsWith(":delete");
             assertThat(t.destructive()).as(t.name()).isTrue();
             assertThat(t.args().stream().anyMatch(a -> a.name().equals("confirmName") && a.required())).as(t.name() + " must require confirmName").isTrue();
         }
         // and nothing else may carry a delete scope
-        registry.all().stream().filter(t -> t.scope().endsWith(":delete")).forEach(t -> assertThat(t.name()).isIn("delete_sketch", "delete_folder", "delete_dataset", "delete_graph", "delete_protein", "remove_nodes", "remove_poster_node", "remove_slide"));
+        registry.all().stream().filter(t -> t.scope().endsWith(":delete")).forEach(t -> assertThat(t.name()).isIn("delete_sketch", "delete_folder", "delete_dataset", "delete_graph", "delete_protein", "delete_revision", "remove_nodes", "remove_poster_node", "remove_slide"));
     }
 
     @Test
@@ -2219,6 +2285,28 @@ class McpEndpointWebTest {
             }
             JsonNode r = callTool(secret, tool.name(), args.toString());
             assertThat(text(r)).as(tool.name()).doesNotContain("internal error").doesNotContain("Unexpected");
+        }
+    }
+
+    /** A guide that names a tool that does not exist would send the model to call it; every `snake_case` name in it must be a real tool. */
+    @Test
+    void theIllustrationGuideOnlyNamesToolsThatExist() throws Exception {
+        String secret = createToken("[\"sketch:read\"]");
+        String text = JSON.readTree(text(callTool(secret, "get_illustration_guide", "{}"))).get("text").asText();
+        java.util.Set<String> real = new java.util.HashSet<>();
+        registry.all().forEach(t -> real.add(t.name()));
+        java.util.Set<String> notTools = java.util.Set.of("rounded_rect");   // a shape kind, not a tool
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("`([a-z]+(?:_[a-z]+)+)`").matcher(text);
+        int checked = 0;
+        while (m.find()) {
+            if (notTools.contains(m.group(1))) continue;
+            assertThat(real).as("the guide names `" + m.group(1) + "`").contains(m.group(1));
+            checked++;
+        }
+        assertThat(checked).isGreaterThan(30);
+        // and the guide mentions each illustration tool that matters for a deck
+        for (String tool : List.of("duplicate_slide", "set_slide_size", "lint_slide", "create_revision", "restore_revision", "list_revisions", "compare_revisions", "render_revision")) {
+            assertThat(text).as(tool).contains(tool);
         }
     }
 

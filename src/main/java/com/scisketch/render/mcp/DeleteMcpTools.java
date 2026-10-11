@@ -52,10 +52,10 @@ public class DeleteMcpTools implements McpToolProvider {
                         "Delete an entire illustration or poster, including its saved content, thumbnails and exports. Only its owner can. " + WARNING,
                         "sketch:delete", true,
                         List.of(ToolArg.id("sketchId", "The sketch to delete", true), confirm("sketch")),
-                        (userId, a) -> {
-                            JsonNode info = McpSupport.body(mapper, sketches.getSketch(userId, a.str("sketchId")));
+                        (caller, a) -> {
+                            JsonNode info = McpSupport.body(mapper, sketches.getSketch(caller.userId(), a.str("sketchId")));
                             requireName("sketch", info.path("name").asText(), a.str("confirmName"));
-                            McpSupport.body(mapper, sketches.deleteSketch(userId, a.str("sketchId")));
+                            McpSupport.body(mapper, sketches.deleteSketch(caller.userId(), a.str("sketchId")));
                             return deleted("sketch", a.str("sketchId"), info.path("name").asText());
                         }),
 
@@ -63,14 +63,14 @@ public class DeleteMcpTools implements McpToolProvider {
                         "Delete a folder. Its sketches are NOT deleted: they move to the top level. " + WARNING,
                         "sketch:delete", true,
                         List.of(ToolArg.id("folderId", "The folder to delete", true), confirm("folder")),
-                        (userId, a) -> {
+                        (caller, a) -> {
                             String name = null;
-                            for (JsonNode f : McpBounds.content(McpSupport.body(mapper, folders.listFolders(userId)))) {
+                            for (JsonNode f : McpBounds.content(McpSupport.body(mapper, folders.listFolders(caller.userId())))) {
                                 if (a.str("folderId").equals(f.path("id").asText())) name = f.path("name").asText();
                             }
                             if (name == null) throw new McpToolException("Not found.");
                             requireName("folder", name, a.str("confirmName"));
-                            McpSupport.body(mapper, folders.deleteFolder(userId, a.str("folderId")));
+                            McpSupport.body(mapper, folders.deleteFolder(caller.userId(), a.str("folderId")));
                             return deleted("folder", a.str("folderId"), name);
                         }),
 
@@ -78,10 +78,10 @@ public class DeleteMcpTools implements McpToolProvider {
                         "Delete a dataset (one sheet) and, with it, the graphs built on it. " + WARNING,
                         "dataset:delete", true,
                         List.of(ToolArg.id("datasetId", "The dataset to delete", true), confirm("dataset")),
-                        (userId, a) -> {
-                            JsonNode info = McpSupport.body(mapper, datasets.getDataset(userId, a.str("datasetId")));
+                        (caller, a) -> {
+                            JsonNode info = McpSupport.body(mapper, datasets.getDataset(caller.userId(), a.str("datasetId")));
                             requireName("dataset", info.path("name").asText(), a.str("confirmName"));
-                            McpSupport.body(mapper, datasets.deleteDataset(userId, a.str("datasetId")));
+                            McpSupport.body(mapper, datasets.deleteDataset(caller.userId(), a.str("datasetId")));
                             return deleted("dataset", a.str("datasetId"), info.path("name").asText());
                         }),
 
@@ -89,11 +89,11 @@ public class DeleteMcpTools implements McpToolProvider {
                         "Delete one graph (its configuration and preview). The dataset it was built on is kept. " + WARNING,
                         "graph:delete", true,
                         List.of(ToolArg.id("graphId", "The graph to delete", true), confirm("graph")),
-                        (userId, a) -> {
-                            JsonNode ctx = McpSupport.body(mapper, graphs.getEditContext(userId, a.str("graphId")));
+                        (caller, a) -> {
+                            JsonNode ctx = McpSupport.body(mapper, graphs.getEditContext(caller.userId(), a.str("graphId")));
                             String name = ctx.path("graph").path("name").asText();
                             requireName("graph", name, a.str("confirmName"));
-                            McpSupport.body(mapper, graphs.deleteGraph(userId, a.str("graphId")));
+                            McpSupport.body(mapper, graphs.deleteGraph(caller.userId(), a.str("graphId")));
                             return deleted("graph", a.str("graphId"), name);
                         }));
     }

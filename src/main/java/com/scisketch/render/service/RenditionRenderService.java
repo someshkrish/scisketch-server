@@ -36,7 +36,7 @@ import java.util.logging.Logger;
  *
  * <h3>How a pass works</h3>
  * Triggered after a save that left slides PENDING, and when the picker finds slides without a preview
- * (illustrations saved before this existed). For each PENDING slide of the sketch:
+ * (a template copy that has not been saved yet, or a failed render). For each PENDING slide of the sketch:
  * <ol>
  *   <li>read the sketch's <b>latest</b> saved scene graph (not a copy captured at trigger time) and take that layer;</li>
  *   <li>render it on the platform at {@value #LOW_LONG_EDGE_PX} px on its longer side (dpi = 96 x 480 / longer side;
@@ -70,6 +70,7 @@ public class RenditionRenderService {
     private final SketchRepository sketchRepository;
     private final SketchRenderAssetRepository assetRepository;
     private final FileService fileService;
+    private final SketchContent sketchContent;
     private final SceneGraphImageInliner imageInliner;
     private final PlatformRenderClient platformRenderClient;
     private final TransactionTemplate tx;
@@ -85,11 +86,12 @@ public class RenditionRenderService {
     public RenditionRenderService(SketchRepository sketchRepository,
             SketchRenderAssetRepository assetRepository,
             FileService fileService,
+            SketchContent sketchContent,
             SceneGraphImageInliner imageInliner,
             PlatformRenderClient platformRenderClient,
             PlatformTransactionManager transactionManager,
             @Value("${s3.bucket:protein-assets}") String bucket) {
-        this(sketchRepository, assetRepository, fileService, imageInliner, platformRenderClient, transactionManager, bucket,
+        this(sketchRepository, assetRepository, fileService, sketchContent, imageInliner, platformRenderClient, transactionManager, bucket,
                 Executors.newSingleThreadExecutor(r -> {
                     Thread t = new Thread(r, "rendition-render");
                     t.setDaemon(true);
@@ -101,20 +103,22 @@ public class RenditionRenderService {
     RenditionRenderService(SketchRepository sketchRepository,
             SketchRenderAssetRepository assetRepository,
             FileService fileService,
+            SketchContent sketchContent,
             SceneGraphImageInliner imageInliner,
             PlatformRenderClient platformRenderClient,
             PlatformTransactionManager transactionManager,
             String bucket,
             Executor executor) {
-        this(sketchRepository, assetRepository, fileService, imageInliner, platformRenderClient, transactionManager, bucket, executor, false);
+        this(sketchRepository, assetRepository, fileService, sketchContent, imageInliner, platformRenderClient, transactionManager, bucket, executor, false);
     }
 
     private RenditionRenderService(SketchRepository sketchRepository, SketchRenderAssetRepository assetRepository,
-            FileService fileService, SceneGraphImageInliner imageInliner, PlatformRenderClient platformRenderClient,
+            FileService fileService, SketchContent sketchContent, SceneGraphImageInliner imageInliner, PlatformRenderClient platformRenderClient,
             PlatformTransactionManager transactionManager, String bucket, Executor executor, boolean owned) {
         this.sketchRepository = sketchRepository;
         this.assetRepository = assetRepository;
         this.fileService = fileService;
+        this.sketchContent = sketchContent;
         this.imageInliner = imageInliner;
         this.platformRenderClient = platformRenderClient;
         this.tx = new TransactionTemplate(transactionManager);
@@ -167,7 +171,8 @@ public class RenditionRenderService {
     @SuppressWarnings("unchecked")
     void renderPending(String sketchId) {
         Sketch sketch = sketchRepository.findById(sketchId).orElse(null);
-        if (sketch == null || sketch.getFile() == null) {
+        FileAsset document = sketch == null ? null : sketchContent.live(sketch).orElse(null);
+        if (document == null) {
             return;
         }
         List<SketchRenderAsset> pending = new ArrayList<>();
@@ -181,7 +186,7 @@ public class RenditionRenderService {
         }
 
         Map<String, Object> sceneGraph;
-        try (InputStream in = fileService.download(sketch.getFile().getId())) {
+        try (InputStream in = fileService.download(document.getId())) {
             sceneGraph = objectMapper.readValue(new String(in.readAllBytes(), StandardCharsets.UTF_8), Map.class);
         } catch (Exception e) {
             LOGGER.warning("Could not read scene graph of sketch " + sketchId + " for previews: " + e.getMessage());

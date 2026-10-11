@@ -101,7 +101,7 @@ class ImportPickerIntegrationTest {
                 sketchShareRepository, orgMembershipRepository, organizationRepository, usersRepository,
                 orgResolver, resourceShareLinkRepository);
         fileService = mock(FileService.class);
-        renditionService = new RenditionService(renderAssetRepository, fileService);
+        renditionService = new RenditionService(renderAssetRepository, fileService, com.scisketch.render.service.SketchContentTestSupport.plain());
         controller = new ImportPickerController(sketchRepository, graphRepository, sketchMetaRepository,
                 renderAssetRepository, accessControl, orgResolver, renditionService, mock(RenditionRenderService.class));
         fileAccess = new FileAccessService(fileAssetRepository, fileRefRepository, renderAssetRepository,

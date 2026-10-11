@@ -17,13 +17,12 @@ import java.util.Map;
  *   <li>illustration: {@code { layers: [{ id, title, sceneGraph: { root, nodes } }] }} (one graph per slide)</li>
  *   <li>poster: {@code { sceneGraph: { root, nodes }, layoutState, ... }} (a single graph)</li>
  * </ul>
- * <p>A legacy array form ({@code nodes: [...]} with nested child objects) is tolerated. The server
- * stores the blob opaquely, so this never throws: anything unrecognised just counts as zero nodes.</p>
+ * <p>The server stores the blob opaquely, so this never throws: anything unrecognised just counts as
+ * zero nodes.</p>
  */
 final class SceneGraphSummarizer {
     private static final int MAX_TEXT_SAMPLES = 20;
     private static final int MAX_SLIDES = 50;
-    private static final int MAX_DEPTH = 40;
 
     private SceneGraphSummarizer() {
     }
@@ -83,25 +82,17 @@ final class SceneGraphSummarizer {
         int imageCount;
     }
 
-    /** Counts every content node in one graph, whether {@code nodes} is a keyed object (normal) or an array (legacy). */
+    /** Counts every content node in one graph ({@code nodes} is an object keyed by node id). */
     private static int countGraph(JsonNode graph, Map<String, Integer> into, Accumulator acc) {
         JsonNode nodes = graph.path("nodes");
-        int[] count = {0};
-        if (nodes.isArray()) {
-            nodes.forEach(n -> visit(n, 0, into, acc, count));
-        } else if (nodes.isObject()) {
-            for (Iterator<JsonNode> it = nodes.elements(); it.hasNext();) visit(it.next(), 0, into, acc, count);
+        int count = 0;
+        if (nodes.isObject()) {
+            for (Iterator<JsonNode> it = nodes.elements(); it.hasNext();) {
+                JsonNode node = it.next();
+                if (node.isObject() && !node.isEmpty()) count += countNode(node, into, acc);
+            }
         }
-        return count[0];
-    }
-
-    private static void visit(JsonNode node, int depth, Map<String, Integer> into, Accumulator acc, int[] count) {
-        if (depth > MAX_DEPTH || !node.isObject() || node.isEmpty()) return;
-        count[0] += countNode(node, into, acc);
-        JsonNode children = node.path("children");
-        if (children.isArray()) {
-            for (JsonNode child : children) if (child.isObject()) visit(child, depth + 1, into, acc, count);
-        }
+        return count;
     }
 
     private static int countNode(JsonNode node, Map<String, Integer> into, Accumulator acc) {

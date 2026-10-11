@@ -238,13 +238,13 @@ public class GraphMcpTools implements McpToolProvider {
                         "Create a graph on one of your datasets: pick the chart type and which columns map to x / y / grouping. Column names are checked "
                                 + "against the dataset (see get_dataset_columns). The graph appears in the sketch immediately; its preview image is "
                                 + "drawn and stored right away (the result's previewImage says whether that worked). Sub-datasets/filters are not created here. Every setting of the editor's style panel is an argument here (text and labels, fonts, palette, legend, background and grid); call get_graph_guide first. For a figure that will sit on a poster raise the text sizes (e.g. tickFontSize 16-18, axisFontSize 18-20, titleFontSize 22-24) and give a one-series column / barh chart a single barColor.",
-                        "graph:write", false, createArgs, (userId, a) -> withPreview(userId, tx.execute(status -> createGraph(userId, a)))),
+                        "graph:write", false, createArgs, (caller, a) -> withPreview(caller.userId(), tx.execute(status -> createGraph(caller.userId(), a)))),
 
                 McpTool.write("update_graph", "Edit a graph",
                         "Change a graph's name, chart type, column mapping, filters or look (any setting of the editor's style panel: text and labels, fonts, palette, legend, background, grid). Only the fields you pass change; pass an empty string to clear a "
                                 + "column field. Column names are checked against the dataset. The preview image is redrawn and stored right away "
                                 + "(the result's previewImage says whether that worked).",
-                        "graph:write", true, updateArgs, (userId, a) -> withPreview(userId, updateGraph(userId, a))));
+                        "graph:write", true, updateArgs, (caller, a) -> withPreview(caller.userId(), updateGraph(caller.userId(), a))));
     }
 
     // ---- create ----------------------------------------------------------------------------------

@@ -114,7 +114,7 @@ public class ChartController {
             if (response.getBody() != null) {
                 out.putAll((Map<String, Object>) response.getBody());
             }
-            // utils returns a legacy "?key=" URL that /datasets/image no longer serves (it is
+            // The chart service returns a "?key=" URL that /datasets/image doesn't serve (it is
             // fileId-only); hand the client the tracked file's real download URL instead.
             if (registeredImage != null) {
                 out.put("image", "/api/s3/download/" + registeredImage.getId());

@@ -59,7 +59,7 @@ public class LintMcpTools implements McpToolProvider {
                         ToolArg.stringList("ignore", "Rule ids to skip (e.g. near-miss-alignment, near-edge)", SlideLint.RULES.size(), 40),
                         ToolArg.number("minFontPx", "Smallest readable font in px on a 960 px wide slide (default 12; scaled for other sizes)", 6, 60, false),
                         ToolArg.number("margin", "Safe margin from the edge in percent of the shorter side (default 2)", 0, 10, false)),
-                (userId, a) -> lint(userId, a)).asHeavy());
+                (caller, a) -> lint(caller.userId(), a)).asHeavy());
     }
 
     private Object lint(String userId, ToolArgs a) throws Exception {

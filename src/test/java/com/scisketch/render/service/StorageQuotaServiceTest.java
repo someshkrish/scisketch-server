@@ -75,10 +75,10 @@ class StorageQuotaServiceTest {
 
     @Test
     void systemRenditionsExportsAndTemplateCopiesNeverCountTowardUsage() {
-        assertTrue(StorageQuotaService.EXCLUDED_CATEGORIES.containsAll(
+        assertTrue(FileCategory.notCountedTowardUsage().containsAll(
                 java.util.List.of(FileCategory.RENDITION, FileCategory.EXPORT, FileCategory.PUBLISHED_TEMPLATE)));
-        when(files.sumSizeMbForOrg(eq("org1"), eq(StorageQuotaService.EXCLUDED_CATEGORIES))).thenReturn(0.0);
+        when(files.sumSizeMbForOrg(eq("org1"), eq(FileCategory.notCountedTowardUsage()))).thenReturn(0.0);
         service.requireRoom(ent("FREE"), "org1", 1);
-        verify(files).sumSizeMbForOrg("org1", StorageQuotaService.EXCLUDED_CATEGORIES);
+        verify(files).sumSizeMbForOrg("org1", FileCategory.notCountedTowardUsage());
     }
 }

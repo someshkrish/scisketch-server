@@ -48,7 +48,7 @@ public class DatasetMcpTools implements McpToolProvider {
                 List.of(ToolArg.id("sketchId", "The sketch (project) the dataset belongs to", true),
                         ToolArg.requiredString("name", "Dataset name: letters, digits, spaces and _ . ( ) - only, up to 80 characters", 80),
                         ToolArg.requiredText("csv", "The CSV text, header row first", 300_000)),
-                (userId, a) -> create(userId, a)));
+                (caller, a) -> create(caller.userId(), a)));
     }
 
     private Object create(String userId, ToolArgs a) {

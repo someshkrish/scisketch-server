@@ -28,7 +28,7 @@ import static com.scisketch.render.mcp.McpBounds.value;
  */
 @Component
 public class WriteMcpTools implements McpToolProvider {
-    private static final String REVISION_HELP = "The `revision` from your latest get_sketch_outline / list_nodes / edit result. "
+    private static final String ETAG_HELP = "The `etag` from your latest get_sketch_outline / list_nodes / edit result. "
             + "The edit is refused if the sketch changed since.";
     private static final String EDITOR_NOTE = "Changes are saved straight to the sketch. If the user has this sketch open in the SciSketch editor, "
             + "their next autosave can overwrite the change, so ask them to close or reload it.";
@@ -49,7 +49,7 @@ public class WriteMcpTools implements McpToolProvider {
     }
 
     private static final ToolArg SKETCH_ID = ToolArg.id("sketchId", "The sketch id", true);
-    private static final ToolArg REVISION = ToolArg.requiredString("revision", REVISION_HELP, 32);
+    private static final ToolArg ETAG = ToolArg.requiredString("etag", ETAG_HELP, 32);
     private static final ToolArg SLIDE_ID = ToolArg.id("slideId", "The slide id (illustrations; default: the first slide)", false);
 
     @Override
@@ -58,13 +58,13 @@ public class WriteMcpTools implements McpToolProvider {
                 McpTool.write("create_folder", "Create a folder",
                         "Create a new folder for organising sketches.", "sketch:write", false,
                         List.of(ToolArg.requiredString("name", "Folder name (1-120 characters)", 120)),
-                        (userId, a) -> folderResult(folders.createFolder(userId, Map.of("name", a.str("name"))))),
+                        (caller, a) -> folderResult(folders.createFolder(caller.userId(), Map.of("name", a.str("name"))))),
 
                 McpTool.write("rename_folder", "Rename a folder",
                         "Rename one of your folders.", "sketch:write", true,
                         List.of(ToolArg.id("folderId", "The folder id", true),
                                 ToolArg.requiredString("name", "New name (1-120 characters)", 120)),
-                        (userId, a) -> folderResult(folders.renameFolder(userId, a.str("folderId"), Map.of("name", a.str("name"))))),
+                        (caller, a) -> folderResult(folders.renameFolder(caller.userId(), a.str("folderId"), Map.of("name", a.str("name"))))),
 
                 McpTool.write("create_sketch", "Create an illustration or poster",
                         "Create a new, empty illustration or poster (optionally inside a folder). A new poster is created without content: its "
@@ -74,19 +74,19 @@ public class WriteMcpTools implements McpToolProvider {
                         List.of(ToolArg.requiredEnum("kind", "illustration or poster", "illustration", "poster"),
                                 ToolArg.requiredString("name", "Sketch name (1-120 characters)", 120),
                                 ToolArg.id("folderId", "Put it in this folder", false)),
-                        (userId, a) -> createSketch(userId, a)),
+                        (caller, a) -> createSketch(caller.userId(), a)),
 
                 McpTool.write("create_sketch_from_template", "Create a sketch from a template",
                         "Copy a published template (find ids with search_templates) into a new sketch the user owns. Use this to start a poster (call get_poster_guide first).",
                         "sketch:write", false,
                         List.of(ToolArg.id("templateId", "The template id from search_templates", true),
                                 ToolArg.string("name", "Rename the copy (default: the template's name)", 120)),
-                        (userId, a) -> {
-                            JsonNode made = McpSupport.body(mapper, published.useTemplate(userId, a.str("templateId")));
+                        (caller, a) -> {
+                            JsonNode made = McpSupport.body(mapper, published.useTemplate(caller.userId(), a.str("templateId")));
                             String id = made.path("id").asText();
                             if (a.has("name")) {
-                                McpSupport.body(mapper, sketches.renameSketch(userId, id, Map.of("name", a.str("name"))));
-                                editor.alignDocumentName(userId, id, a.str("name"));
+                                McpSupport.body(mapper, sketches.renameSketch(caller.userId(), id, Map.of("name", a.str("name"))));
+                                editor.alignDocumentName(caller.userId(), id, a.str("name"));
                             }
                             return sketchResult(made.path("id").asText(), a.has("name") ? a.str("name") : text(made, "name", 120), made.path("type"), null);
                         }),
@@ -94,19 +94,19 @@ public class WriteMcpTools implements McpToolProvider {
                 McpTool.write("rename_sketch", "Rename a sketch",
                         "Rename an illustration or poster you can edit.", "sketch:write", true,
                         List.of(SKETCH_ID, ToolArg.requiredString("name", "New name (1-120 characters)", 120)),
-                        (userId, a) -> {
-                            JsonNode r = McpSupport.body(mapper, sketches.renameSketch(userId, a.str("sketchId"), Map.of("name", a.str("name"))));
-                            editor.alignDocumentName(userId, a.str("sketchId"), r.path("name").asText());
+                        (caller, a) -> {
+                            JsonNode r = McpSupport.body(mapper, sketches.renameSketch(caller.userId(), a.str("sketchId"), Map.of("name", a.str("name"))));
+                            editor.alignDocumentName(caller.userId(), a.str("sketchId"), r.path("name").asText());
                             return sketchResult(r.path("id").asText(), text(r, "name", 120), r.path("type"), value(r, "folderId"));
                         }),
 
                 McpTool.write("move_sketch", "Move a sketch to a folder",
                         "Move a sketch into one of your folders, or to the top level when folderId is omitted.", "sketch:write", true,
                         List.of(SKETCH_ID, ToolArg.id("folderId", "Target folder; omit to move to the top level", false)),
-                        (userId, a) -> {
+                        (caller, a) -> {
                             Map<String, String> body = new HashMap<>();
                             if (a.has("folderId")) body.put("folderId", a.str("folderId"));
-                            JsonNode r = McpSupport.body(mapper, sketches.moveSketch(userId, a.str("sketchId"), body));
+                            JsonNode r = McpSupport.body(mapper, sketches.moveSketch(caller.userId(), a.str("sketchId"), body));
                             return sketchResult(r.path("id").asText(), text(r, "name", 120), r.path("type"), value(r, "folderId"));
                         }),
 
@@ -115,9 +115,9 @@ public class WriteMcpTools implements McpToolProvider {
                                 + "creates its first (and only) slide: call it once per slide you need, never to \"make room\" for a slide that already exists. "
                                 + "add_shapes / add_image without a slideId draw on the first slide, creating it when there is none. " + EDITOR_NOTE,
                         "sketch:write", false,
-                        List.of(SKETCH_ID, REVISION, ToolArg.string("title", "Slide title (default 'Slide N')", 120)),
-                        (userId, a) -> {
-                            var r = editor.edit(userId, a.str("sketchId"), a.str("revision"), (doc, poster) -> {
+                        List.of(SKETCH_ID, ETAG, ToolArg.string("title", "Slide title (default 'Slide N')", 120)),
+                        (caller, a) -> {
+                            var r = editor.edit(caller.userId(), a.str("sketchId"), a.str("etag"), (doc, poster) -> {
                                 requireIllustration(poster, "Posters have no slides");
                                 boolean first = doc.path("layers").isEmpty();
                                 String title = a.has("title") ? a.str("title") : "Slide " + (first ? 1 : doc.path("layers").size() + 1);
@@ -129,15 +129,15 @@ public class WriteMcpTools implements McpToolProvider {
                                 }
                                 return Map.of("slideId", SceneOps.addSlide(doc, title), "title", title);
                             });
-                            return withRevision(r);
+                            return withEtag(r);
                         }),
 
                 McpTool.write("rename_slide", "Rename a slide",
                         "Change an illustration slide's title. " + EDITOR_NOTE,
                         "sketch:write", true,
-                        List.of(SKETCH_ID, REVISION, ToolArg.id("slideId", "The slide id", true),
+                        List.of(SKETCH_ID, ETAG, ToolArg.id("slideId", "The slide id", true),
                                 ToolArg.requiredString("title", "New title", 120)),
-                        (userId, a) -> withRevision(editor.edit(userId, a.str("sketchId"), a.str("revision"), (doc, poster) -> {
+                        (caller, a) -> withEtag(editor.edit(caller.userId(), a.str("sketchId"), a.str("etag"), (doc, poster) -> {
                             requireIllustration(poster, "Posters have no slides");
                             SceneOps.renameSlide(doc, a.str("slideId"), a.str("title"));
                             return Map.of("slideId", a.str("slideId"), "title", a.str("title"));
@@ -149,9 +149,9 @@ public class WriteMcpTools implements McpToolProvider {
                                 + "(for lines/arrows, the start point). Kinds: rect, rounded_rect, circle, ellipse, triangle, diamond, star, pentagon, hexagon, "
                                 + "text, line, arrow. Colours are hex like #2F8F6A. Not available for posters (their layout is managed by sections). " + EDITOR_NOTE,
                         "sketch:write", false,
-                        List.of(SKETCH_ID, REVISION, SLIDE_ID,
+                        List.of(SKETCH_ID, ETAG, SLIDE_ID,
                                 ToolArg.objectList("shapes", "What to add", 1, SceneOps.MAX_BATCH, SceneOps.SHAPE_ITEM)),
-                        (userId, a) -> withRevision(editor.edit(userId, a.str("sketchId"), a.str("revision"), (doc, poster) -> {
+                        (caller, a) -> withEtag(editor.edit(caller.userId(), a.str("sketchId"), a.str("etag"), (doc, poster) -> {
                             requireIllustration(poster, "Adding objects to posters is not supported yet");
                             SceneOps.bootstrapIllustration(doc);
                             ObjectNode graph = SceneOps.graphFor(doc, false, a.str("slideId"));
@@ -173,9 +173,9 @@ public class WriteMcpTools implements McpToolProvider {
                                 + "`listStyle` (none, bullet, ordered: a real list) and `textDecoration` (underline). Backgrounds, padding, borders and picture position: style_poster_node; "
                                 + "themes: style_poster; sizes of sections and blocks: resize_poster_sections / resize_poster_blocks. " + EDITOR_NOTE,
                         "sketch:write", true,
-                        List.of(SKETCH_ID, REVISION, SLIDE_ID,
+                        List.of(SKETCH_ID, ETAG, SLIDE_ID,
                                 ToolArg.objectList("updates", "The changes, one per object", 1, SceneOps.MAX_BATCH, SceneOps.UPDATE_ITEM)),
-                        (userId, a) -> withRevision(editor.edit(userId, a.str("sketchId"), a.str("revision"), (doc, poster) -> {
+                        (caller, a) -> withEtag(editor.edit(caller.userId(), a.str("sketchId"), a.str("etag"), (doc, poster) -> {
                             ObjectNode graph = SceneOps.graphFor(doc, poster, a.str("slideId"));
                             List<String> changed = new ArrayList<>();
                             for (ToolArgs u : a.list("updates")) {
@@ -189,9 +189,9 @@ public class WriteMcpTools implements McpToolProvider {
                         "PERMANENTLY remove objects (and anything inside them) from an illustration slide. Cannot be undone through MCP. "
                                 + "Needs the separate delete permission. Locked objects are refused. " + EDITOR_NOTE,
                         "sketch:delete", true,
-                        List.of(SKETCH_ID, REVISION, SLIDE_ID,
+                        List.of(SKETCH_ID, ETAG, SLIDE_ID,
                                 ToolArg.stringList("nodeIds", "Ids of the objects to delete (max " + SceneOps.MAX_BATCH + ")", SceneOps.MAX_BATCH, 64)),
-                        (userId, a) -> withRevision(editor.edit(userId, a.str("sketchId"), a.str("revision"), (doc, poster) -> {
+                        (caller, a) -> withEtag(editor.edit(caller.userId(), a.str("sketchId"), a.str("etag"), (doc, poster) -> {
                             if (a.strings("nodeIds") == null || a.strings("nodeIds").isEmpty()) throw new McpToolException("Give at least one node id.");
                             ObjectNode graph = SceneOps.graphFor(doc, poster, a.str("slideId"));
                             int removed = 0;
@@ -245,11 +245,11 @@ public class WriteMcpTools implements McpToolProvider {
         if (poster) throw new McpToolException(message + ".");
     }
 
-    /** Merges the edit's own result with the new revision (which the model must quote on its next edit). */
+    /** Merges the edit's own result with the new etag (which the model must quote on its next edit). */
     @SuppressWarnings("unchecked")
-    private static Map<String, Object> withRevision(SketchEditor.EditResult r) {
+    private static Map<String, Object> withEtag(SketchEditor.EditResult r) {
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("revision", r.revision());
+        out.put("etag", r.etag());
         out.putAll((Map<String, Object>) r.result());
         out.put("saved", true);
         return out;

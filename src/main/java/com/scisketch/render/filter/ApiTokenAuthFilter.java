@@ -89,7 +89,7 @@ public class ApiTokenAuthFilter extends OncePerRequestFilter {
         String userId = token.getUser().getId();
         String ip = clientIp(request);
         SecurityContextHolder.getContext().setAuthentication(
-                new ApiTokenAuthentication(userId, token.getId(), token.getScopeSet()));
+                new ApiTokenAuthentication(userId, token.getId(), token.getName(), token.getScopeSet()));
         CurrentOrgContext.set(token.getOrg().getId());
         request.setAttribute(AUTH_KIND_ATTR, AUTH_KIND_API_TOKEN);
 

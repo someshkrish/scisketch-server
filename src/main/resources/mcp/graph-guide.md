@@ -1,6 +1,6 @@
 # SciSketch graph guide (v1.0)
 
-How to create, style and fix graphs in SciSketch with these tools: the questions to ask first, how to choose a chart type and map columns, every setting of the graph editor's style panel and the argument that sets it, design rules for journals, slides and posters, a build-and-check procedure, and the limits. Charts are drawn about 9 in wide at 150 dpi and then scaled to wherever they are placed. All sizes below are points (pt) in that chart.
+How to create, style and fix graphs in SciSketch with these tools: the questions to ask first, how to choose a chart type and map columns, every setting of the graph editor's style panel and the argument that sets it, design rules for journals, slides and posters, a build-and-check procedure, and the limits. By default a chart is drawn about 9 in wide at 150 dpi and then scaled to wherever it is placed, which shrinks its text with it. For an illustration slide `add_image` (and `render_graph` with `placeWidth`) can instead draw the chart AT the size it will be placed, so its text keeps its real point size (section 4 and the procedure). All sizes below are points (pt) in the chart as drawn.
 
 ---
 
@@ -139,7 +139,8 @@ Distilled from the figure guidelines of Nature, Science and Cell, GraphPad Prism
 | :--- | :--- | :--- | :--- | :--- |
 | Screen / quick look | 14 | 12 | 10 | the defaults |
 | Paper figure (journals use 5 to 7 pt after reduction) | 14 to 16 | 12 to 14 | 10 to 12 | `bgColor` `#FFFFFF`; the chart is typically reduced to a column width |
-| Slide | 18 to 20 | 16 to 18 | 14 to 16 | |
+| Slide, drawn for its placement (the `add_image` default) | 14 to 16 | 12 to 14 | 11 to 13 | real sizes on the slide: 1 pt = 1.33 px, so ticks of 12 pt are 16 px. Do NOT use bigger sizes here; they were for the old scaled-down charts. Set `showChartTitle` `no` when the slide has its own heading |
+| Slide, drawn at the default size and scaled (`graphFit` `native`) | 18 to 20 | 16 to 18 | 14 to 16 | the chart is shrunk to the placement, so only use it when you want the editor's own look |
 | **Poster** | **22 to 24** | **18 to 20** | **16 to 18** | the editor's maximums are 24 / 20 / 18; check with `render_graph`. Leave `title` short or empty: the poster section header carries the takeaway |
 
 One typeface per figure; match the poster's text with `fontFamily` (`Roboto`, or `Helvetica`, which is the Arial-compatible face). Sentence-case titles and axis titles with units: "Optical density (OD600)", not "od600".
@@ -159,7 +160,7 @@ One typeface per figure; match the poster's text with `fontFamily` (`Roboto`, or
 3. **Data.** If the user pasted CSV: `create_dataset(sketchId, name, csv)`. Write the **headers as the final axis titles with units** (`Peak temperature (°C)`), or set `xLabel` / `yLabel`. Sort rows into the order they should be read (especially for `barh`). Replicates: keep one row per observation for `mean_point` / `box`; pre-average only for `column`.
 4. **Create** with one `create_graph` call that includes the mapping **and** the look: title or none, axis titles, font sizes for the destination, palette / `colors` / `barColor`, legend position, background, grid. You get `previewImage` in the result.
 5. **Look at it.** `render_graph(graphId)` returns the picture. Check against section 7. Fix the highest-impact problems with one `update_graph` call (only the fields you pass change), re-render. Maximum three rounds; then report what remains.
-6. **Place it** (if for a poster or slide): `add_poster_image` with `graphId` (redrawn at the dpi you give, up to the plan's cap) or `graphImage: "saved"`. Give it a wide section; the chart scales with its frame, so text size and frame size together set what is readable (see `get_poster_guide`).
+6. **Place it** (if for a poster or slide). **Slide:** `add_image` with `graphId` and the `width` (and `height`) you want it to have on the slide (480 px wide if omitted): the chart is drawn at exactly that size, so what you saw in `render_graph(graphId, placeWidth=<that width>)` is what lands on the slide; add `showChartTitle: "no"` when the slide has its own heading (a chart title of ` ` does not hide it). With both `width` and `height` the picture sits inside that box with its own proportions. **Poster:** `add_poster_image` with `graphId` (redrawn at the dpi you give, up to the plan's cap) or `graphImage: "saved"`. Give it a wide section; the chart scales with its frame, so text size and frame size together set what is readable (see `get_poster_guide`).
 7. **Hand off** (section 8).
 
 Fixing without rebuilding: `update_graph` changes type, mapping, filters or any look setting in place; the graph keeps its id, and anything already placed on a poster keeps its old picture until you place or replace it again (`add_poster_image` with `replaceNodeId`).

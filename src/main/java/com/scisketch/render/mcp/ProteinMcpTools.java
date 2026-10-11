@@ -67,8 +67,8 @@ public class ProteinMcpTools implements McpToolProvider {
     private static final int PLACE_RENDER_PX = 1600;
 
     private static final ToolArg SKETCH_ID = ToolArg.id("sketchId", "The illustration to put the protein on", true);
-    private static final ToolArg REVISION = ToolArg.requiredString("revision",
-            "The `revision` from your latest get_sketch_outline / list_nodes / edit result.", 32);
+    private static final ToolArg ETAG = ToolArg.requiredString("etag",
+            "The `etag` from your latest get_sketch_outline / list_nodes / edit result.", 32);
     private static final ToolArg PDB_ID = ToolArg.requiredString("pdbId", "4-character PDB id such as 1CRN or 4HHB (find ids with search_pdb)", 4);
 
     /** Style and camera arguments carry no schema defaults on purpose: update_protein must tell "not given" from "default". */
@@ -148,14 +148,14 @@ public class ProteinMcpTools implements McpToolProvider {
         renderArgs.add(ToolArg.integer("size", "Picture size in px, square: 256-1600 (default 800)", 256, 1600, 800));
         renderArgs.add(ToolArg.enumOf("background", "white (default) or transparent", "white", "white", "transparent"));
 
-        List<ToolArg> addArgs = new ArrayList<>(List.of(SKETCH_ID, REVISION, ToolArg.id("slideId", "The slide to put it on (default: the first)", false), PDB_ID));
+        List<ToolArg> addArgs = new ArrayList<>(List.of(SKETCH_ID, ETAG, ToolArg.id("slideId", "The slide to put it on (default: the first)", false), PDB_ID));
         addArgs.addAll(STYLE_ARGS);
         addArgs.addAll(CAMERA_ARGS);
         addArgs.add(ToolArg.number("x", "Left edge in slide pixels (default 40)", -5000, 5000, false));
         addArgs.add(ToolArg.number("y", "Top edge in slide pixels (default 40)", -5000, 5000, false));
         addArgs.add(ToolArg.number("width", "Width in slide pixels; the height follows the picture (default: fitted to 480)", 20, 5000, false));
 
-        List<ToolArg> updateArgs = new ArrayList<>(List.of(SKETCH_ID, REVISION,
+        List<ToolArg> updateArgs = new ArrayList<>(List.of(SKETCH_ID, ETAG,
                 ToolArg.id("nodeId", "The protein picture on the slide (an object with isPdb true, from list_nodes)", true),
                 ToolArg.id("slideId", "Its slide (default: the first)", false)));
         updateArgs.addAll(STYLE_ARGS);
@@ -168,39 +168,39 @@ public class ProteinMcpTools implements McpToolProvider {
                                 + "match first. Use get_pdb_entry for detail and render_protein to look at one. " + NOTE_UNTRUSTED,
                         "library:read",
                         List.of(ToolArg.requiredString("query", "What to search for", 100), ToolArg.integer("rows", "How many results (1-10, default 5)", 1, 10, 5)),
-                        (userId, a) -> search(a.str("query"), a.integer("rows"))),
+                        (caller, a) -> search(a.str("query"), a.integer("rows"))),
 
                 McpTool.readOnly("get_pdb_entry", "Details of a PDB entry",
                         "Everything worth knowing before drawing a structure: title, experimental method, resolution, release date, size, the molecules in it (name, "
                                 + "type, length, source organism, chain letters) and the ligands bound to it. " + NOTE_UNTRUSTED,
-                        "library:read", List.of(PDB_ID), (userId, a) -> entry(a.str("pdbId"))),
+                        "library:read", List.of(PDB_ID), (caller, a) -> entry(a.str("pdbId"))),
 
                 McpTool.readOnly("render_protein", "See a protein structure",
                         "Draw a PDB entry with Mol*, the same viewer the editor's PDB panel uses, and return the picture so you can judge style and angle. Choose the "
                                 + "representation, colouring, outline, shading and depth cue, and turn or zoom the molecule with rotateX/Y/Z and zoom (relative to the "
                                 + "default view). Takes several seconds. Ligands and ions are always shown as ball-and-stick and spheres, as in the editor. When it looks "
                                 + "right, put it on an illustration with add_protein. " + NOTE_UNTRUSTED,
-                        "library:read", renderArgs, (userId, a) -> render(a)).asHeavy(),
+                        "library:read", renderArgs, (caller, a) -> render(a)).asHeavy(),
 
                 McpTool.readOnly("list_proteins", "List saved protein structures",
                         "The structures in the user's PDB panel (Recents), newest first, with the style each was saved in and the id of its picture. A structure placed "
                                 + "with add_protein appears here too. " + NOTE_UNTRUSTED,
                         "library:read",
                         List.of(ToolArg.integer("page", "0-based page number", 0, 1000, 0), ToolArg.integer("size", "Items per page (max 25)", 1, 25, 10)),
-                        (userId, a) -> list(userId, a.integer("page"), a.integer("size"))),
+                        (caller, a) -> list(caller.userId(), a.integer("page"), a.integer("size"))),
 
                 McpTool.write("add_protein", "Put a protein structure on an illustration",
                         "Retrieve a PDB entry, draw it in the chosen style and angle as a transparent high-resolution picture, save it to the user's PDB panel "
                                 + "(Recents) and place it on an illustration slide, exactly like the editor's PDB panel. The picture is a normal image object the user can "
                                 + "move and resize; it is flagged as a protein (isPdb, pdbId) so later changes can use update_protein. Without width it is fitted to 480 px. "
                                 + "Check the slide with render_slide. " + EDITOR_NOTE,
-                        "sketch:write", false, addArgs, (userId, a) -> add(userId, a)).asHeavy(),
+                        "sketch:write", false, addArgs, (caller, a) -> add(caller.userId(), a)).asHeavy(),
 
                 McpTool.write("update_protein", "Restyle a protein already on an illustration",
                         "Change how a placed protein looks: any of the style options and the camera (only the fields you give change; the rest keep the style it was "
                                 + "saved with). The structure is drawn again and the picture on the slide is swapped in place, keeping its position and width. The earlier "
                                 + "picture stays in the user's PDB panel. " + EDITOR_NOTE,
-                        "sketch:write", true, updateArgs, (userId, a) -> update(userId, a)).asHeavy(),
+                        "sketch:write", true, updateArgs, (caller, a) -> update(caller.userId(), a)).asHeavy(),
 
                 McpTool.write("delete_protein", "Delete a saved protein structure",
                         "PERMANENTLY delete a structure from the user's PDB panel (its pictures are removed). Refused while the picture is used in any sketch: remove it "
@@ -208,7 +208,7 @@ public class ProteinMcpTools implements McpToolProvider {
                         "sketch:delete", true,
                         List.of(ToolArg.id("proteinId", "The saved structure (id from list_proteins)", true),
                                 ToolArg.requiredString("confirmName", "The structure's PDB id, exactly, to confirm", 120)),
-                        (userId, a) -> delete(userId, a.str("proteinId"), a.str("confirmName"))));
+                        (caller, a) -> delete(caller.userId(), a.str("proteinId"), a.str("confirmName"))));
     }
 
     /** RCSB and id-validation failures carry our own short wording (never upstream text), so the model gets the reason instead of a bare status. */
@@ -451,7 +451,7 @@ public class ProteinMcpTools implements McpToolProvider {
 
     private Object add(String userId, ToolArgs a) {
         String sketchId = a.str("sketchId");
-        SketchEditor.Snapshot pre = editor.requireEditable(userId, sketchId, a.str("revision"));
+        SketchEditor.Snapshot pre = editor.requireEditable(userId, sketchId, a.str("etag"));
         if (pre.poster()) throw new McpToolException("Proteins are placed on illustrations (draw it there, then import the slide onto a poster with add_poster_image).");
         String id = pdb(a.str("pdbId"));
         Style style = style(a, Style.defaults());
@@ -459,7 +459,7 @@ public class ProteinMcpTools implements McpToolProvider {
         Saved saved = drawAndSave(userId, id, style, camera);
         String url = "/api/s3/download/" + saved.fileId();
 
-        SketchEditor.EditResult r = editor.edit(userId, sketchId, a.str("revision"), (doc, poster) -> {
+        SketchEditor.EditResult r = editor.edit(userId, sketchId, a.str("etag"), (doc, poster) -> {
             if (poster) throw new McpToolException("Proteins are placed on illustrations.");
             SceneOps.bootstrapIllustration(doc);
             ObjectNode graph = SceneOps.graphFor(doc, false, a.str("slideId"));
@@ -481,7 +481,7 @@ public class ProteinMcpTools implements McpToolProvider {
 
     private Object update(String userId, ToolArgs a) {
         String sketchId = a.str("sketchId");
-        SketchEditor.Snapshot pre = editor.requireEditable(userId, sketchId, a.str("revision"));
+        SketchEditor.Snapshot pre = editor.requireEditable(userId, sketchId, a.str("etag"));
         if (pre.poster()) throw new McpToolException("This is a poster; proteins live on illustration slides.");
         JsonNode node = findNode(pre.doc(), a.str("nodeId"), a.str("slideId"));
         if (node == null) throw new McpToolException("Node not found on that slide. Use list_nodes for ids.");
@@ -498,7 +498,7 @@ public class ProteinMcpTools implements McpToolProvider {
         Saved saved = drawAndSave(userId, pdbId, style, camera);
         String url = "/api/s3/download/" + saved.fileId();
 
-        SketchEditor.EditResult r = editor.edit(userId, sketchId, a.str("revision"), (doc, poster) -> {
+        SketchEditor.EditResult r = editor.edit(userId, sketchId, a.str("etag"), (doc, poster) -> {
             JsonNode live = findNode(doc, a.str("nodeId"), a.str("slideId"));
             if (!(live instanceof ObjectNode n)) throw new McpToolException("That object is no longer on the slide.");
             ObjectNode p = n.withObject("properties");
@@ -517,7 +517,7 @@ public class ProteinMcpTools implements McpToolProvider {
 
     private Object result(SketchEditor.EditResult r, String pdbId, Saved saved, Style style) {
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("revision", r.revision());
+        out.put("etag", r.etag());
         @SuppressWarnings("unchecked") Map<String, Object> placed = (Map<String, Object>) r.result();
         out.putAll(placed);
         out.put("pdbId", pdbId);

@@ -29,15 +29,10 @@ import java.util.Map;
 @RequestMapping("/storage/v1")
 public class StorageController {
 
-    /** Categories the /usage breakdown always shows, in a fixed, stable order. */
-    private static final List<FileCategory> DISPLAYED_CATEGORIES = List.of(
-            FileCategory.SKETCH, FileCategory.DATASET, FileCategory.GRAPH,
-            FileCategory.PROTEIN, FileCategory.UPLOAD);
+    /** Categories the /usage breakdown always shows (those that count toward usage), in a fixed, stable order. */
+    private static final List<FileCategory> DISPLAYED_CATEGORIES = FileCategory.countedTowardUsage();
 
-    private static final List<FileCategory> EXCLUDED_CATEGORIES = List.of(
-            FileCategory.EXPORT, FileCategory.PUBLISHED_TEMPLATE,
-            // System-generated previews: never the user's or the workspace's storage.
-            FileCategory.RENDITION);
+    private static final List<FileCategory> EXCLUDED_CATEGORIES = FileCategory.notCountedTowardUsage();
 
     private final FileAssetRepository fileAssetRepository;
     private final OrganizationService organizationService;

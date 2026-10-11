@@ -44,6 +44,12 @@
 		</dependencies>
 	</dependencyManagement>
 	<dependencies>
+		<!-- Unified diff of two saved revisions (compare_revisions): small, Apache-2.0, maintained -->
+		<dependency>
+			<groupId>io.github.java-diff-utils</groupId>
+			<artifactId>java-diff-utils</artifactId>
+			<version>4.17</version>
+		</dependency>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-data-jpa</artifactId>

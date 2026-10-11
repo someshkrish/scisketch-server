@@ -85,9 +85,11 @@ public class PublicIconController {
     }
 
     private Map<String, Object> toDtoForFile(FileAsset file) {
-        Icon icon = iconRepository.findByFile_Id(file.getId()).orElse(null);
-        List<IconTag> tags = icon == null ? List.of() : iconTagRepository.findByIcon_Id(icon.getId());
-        List<IconPart> parts = icon == null ? List.of() : iconPartRepository.findByIcon_IdOrderBySortOrderAsc(icon.getId());
+        // Every ICON file is created together with its Icon row (AdminIconController.upload).
+        Icon icon = iconRepository.findByFile_Id(file.getId())
+                .orElseThrow(() -> new IllegalStateException("Icon file " + file.getId() + " has no icons row"));
+        List<IconTag> tags = iconTagRepository.findByIcon_Id(icon.getId());
+        List<IconPart> parts = iconPartRepository.findByIcon_IdOrderBySortOrderAsc(icon.getId());
         return IconKeyCodec.toDto(file, icon, tags, parts);
     }
 

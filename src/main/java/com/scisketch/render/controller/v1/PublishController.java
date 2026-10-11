@@ -11,6 +11,7 @@ import com.scisketch.render.modal.*;
 import com.scisketch.render.repository.*;
 import com.scisketch.render.service.CurrentOrgResolver;
 import com.scisketch.render.service.FileService;
+import com.scisketch.render.service.SketchContent;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -43,6 +44,7 @@ public class PublishController {
     private final PublishedSketchMetricsRepository publishedSketchMetricsRepository;
     private final UserToPublishedSketchesMappingRepository userToPublishedSketchesMappingRepository;
     private final FileService fileService;
+    private final SketchContent sketchContent;
     private final ThumbnailRenderService thumbnailRenderService;
     private final CurrentOrgResolver currentOrgResolver;
     private final String bucket;
@@ -55,6 +57,7 @@ public class PublishController {
             PublishedSketchMetricsRepository publishedSketchMetricsRepository,
             UserToPublishedSketchesMappingRepository userToPublishedSketchesMappingRepository,
             FileService fileService,
+            SketchContent sketchContent,
             ThumbnailRenderService thumbnailRenderService,
             CurrentOrgResolver currentOrgResolver,
             @Value("${s3.bucket:protein-assets}") String bucket) {
@@ -65,6 +68,7 @@ public class PublishController {
         this.publishedSketchMetricsRepository = publishedSketchMetricsRepository;
         this.userToPublishedSketchesMappingRepository = userToPublishedSketchesMappingRepository;
         this.fileService = fileService;
+        this.sketchContent = sketchContent;
         this.thumbnailRenderService = thumbnailRenderService;
         this.currentOrgResolver = currentOrgResolver;
         this.bucket = bucket;
@@ -265,6 +269,16 @@ public class PublishController {
             Users user = resolveUser(userId);
             Sketch sketch = resolveSketch(request.getSketchId(), user);
 
+            // With a final revision, THAT is what gets published, so the slide the user picked has to be in it.
+            // Checked before anything is written; the picker lists the working document's slides.
+            if (sketch.getType() == 1 && request.getSlideId() != null && !request.getSlideId().isBlank()
+                    && sketchContent.finalRevision(sketch).isPresent()
+                    && !finalHasSlide(sketch, request.getSlideId())) {
+                return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                        "error", "That slide isn't in the final revision, which is what gets published. Pick another slide, or change the final revision.",
+                        "code", "SLIDE_NOT_IN_FINAL"));
+            }
+
             String publishedId = request.getExistingPublishedSketchId();
             boolean isRepublish = "republish".equalsIgnoreCase(request.getPublishType()) && publishedId != null && !publishedId.isBlank();
 
@@ -351,13 +365,15 @@ public class PublishController {
             String pubDemoKey = "published/sketches/" + user.getId() + "/" + publishedId + "/demo.png";
 
             // 1. Process Scenegraph File
+            FileAsset sourceDocument = sketchContent.forPublish(sketch).orElseThrow(() -> new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "This sketch has no saved content to publish yet."));
             FileAsset scenegraphFile;
             if (sketch.getType() == 1) { // 1 = Illustration, extract single slide by ID or index
                 String targetSlideId = request.getSlideId();
                 int activeSlideIdx = request.getActiveSlideIndex() != null ? request.getActiveSlideIndex() : 0;
                 FileAsset extractedFile;
 
-                try (InputStream is = fileService.download(sketch.getFile().getId())) {
+                try (InputStream is = fileService.download(sourceDocument.getId())) {
                     JsonNode root = objectMapper.readTree(is);
                     JsonNode layersNode = root.get("layers");
 
@@ -398,16 +414,16 @@ public class PublishController {
                                 FileCategory.PUBLISHED_TEMPLATE);
                     } else {
                         // Fallback: Copy full file if slide structure is not array
-                        extractedFile = fileService.copy(sketch.getFile(), pubScenegraphKey, user, FileCategory.PUBLISHED_TEMPLATE);
+                        extractedFile = fileService.copy(sourceDocument, pubScenegraphKey, user, FileCategory.PUBLISHED_TEMPLATE);
                     }
                 } catch (Exception e) {
                     LOGGER.warning("Could not extract active slide, copying full scenegraph: " + e.getMessage());
-                    extractedFile = fileService.copy(sketch.getFile(), pubScenegraphKey, user, FileCategory.PUBLISHED_TEMPLATE);
+                    extractedFile = fileService.copy(sourceDocument, pubScenegraphKey, user, FileCategory.PUBLISHED_TEMPLATE);
                 }
                 scenegraphFile = extractedFile;
             } else {
                 // 3 = Poster (or any other type), copy full scenegraph file
-                scenegraphFile = fileService.copy(sketch.getFile(), pubScenegraphKey, user, FileCategory.PUBLISHED_TEMPLATE);
+                scenegraphFile = fileService.copy(sourceDocument, pubScenegraphKey, user, FileCategory.PUBLISHED_TEMPLATE);
             }
 
             // 2. Process Thumbnail and Demo Images
@@ -427,7 +443,7 @@ public class PublishController {
 
             // 3. Trigger asynchronous rendering to replace/generate the slide specific thumbnail and demo
             try {
-                FileAsset targetScenegraphFile = (sketch.getType() == 1) ? scenegraphFile : sketch.getFile();
+                FileAsset targetScenegraphFile = (sketch.getType() == 1) ? scenegraphFile : sourceDocument;
                 try (InputStream is = fileService.download(targetScenegraphFile.getId())) {
                     JsonNode root = objectMapper.readTree(is);
                     Map<String, Object> sceneGraphMap = objectMapper.convertValue(root, Map.class);
@@ -687,6 +703,20 @@ public class PublishController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
     }
 
+    private boolean finalHasSlide(Sketch sketch, String slideId) {
+        FileAsset document = sketchContent.forPublish(sketch).orElse(null);
+        if (document == null) return false;
+        try (InputStream is = fileService.download(document.getId())) {
+            for (JsonNode layer : objectMapper.readTree(is).path("layers")) {
+                if (slideId.equals(layer.path("id").asText())) return true;
+            }
+            return false;
+        } catch (Exception e) {
+            LOGGER.warning("Could not read the final revision of sketch " + sketch.getId() + ": " + e.getMessage());
+            return false;
+        }
+    }
+
     private Sketch resolveSketch(String id, Users owner) {
         return sketchRepository.findById(id)
                 .filter(s -> s.getOwner().getId().equals(owner.getId()))
@@ -695,10 +725,11 @@ public class PublishController {
     }
 
     private String detectPosterCategory(Sketch sketch, String fallbackCategory) {
-        if (sketch.getFile() == null) {
+        FileAsset document = sketchContent.forPublish(sketch).orElse(null);
+        if (document == null) {
             return fallbackCategory != null ? fallbackCategory : "Landscape";
         }
-        try (InputStream is = fileService.download(sketch.getFile().getId())) {
+        try (InputStream is = fileService.download(document.getId())) {
             JsonNode root = objectMapper.readTree(is);
             JsonNode widthNode = root.get("width");
             JsonNode heightNode = root.get("height");

@@ -18,14 +18,9 @@ public interface FileAssetRepository extends JpaRepository<FileAsset, String> {
         Double getTotalMb();
     }
 
-    @Query("SELECT f.category as category, COALESCE(SUM(f.sizeMb), 0) as totalMb FROM FileAsset f " +
-           "WHERE f.user.id = :userId AND f.category NOT IN (:excludedCategories) GROUP BY f.category")
-    List<CategoryUsageRow> sumSizeByCategory(@Param("userId") String userId,
-            @Param("excludedCategories") List<FileCategory> excludedCategories);
-
     /** Total storage actually CREATED IN this workspace (files.org_id, stamped once at
-     * upload time -- see FileService.registerExisting), excluding the same categories
-     * the per-user usage breakdown excludes. Backs OrganizationController's
+     * upload time -- see FileService.registerExisting), excluding the categories that do not
+     * count toward usage ({@link FileCategory#countsTowardUsage}). Backs OrganizationController's
      * Plan.storageUsedGb. Deliberately NOT a rollup over every active member's total
      * personal storage (the old approach) -- that double-counted anyone in more than
      * one org, since their whole history counted against every org they belonged to

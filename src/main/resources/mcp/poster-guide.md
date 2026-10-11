@@ -116,7 +116,7 @@ The tool defaults are **below** these (text 30, caption 24, title 96, header 48)
 
 ### 3.0 Always
 1. `whoami` first. Read **`availableTools`**. If a tool you need is missing from the list, say what you can't do instead of improvising. If it's in `availableTools` but not in your own tool list, tell the user to reconnect the MCP server.
-2. **`revision` discipline.** Every edit tool needs the latest `revision` (from `get_sketch_outline`, `list_nodes`, or the previous edit's result). Each edit returns a new one: use it for the next call. On "changed since you read it", re-read and redo.
+2. **`etag` discipline.** Every edit tool needs the latest `etag` (from `get_sketch_outline`, `list_nodes`, or the previous edit's result). Each edit returns a new one: use it for the next call. On "changed since you read it", re-read and redo.
 3. **Editor warning.** Edits are saved straight to the poster; if the user has it open in the editor, their autosave can overwrite your work. Ask them to **close the poster** before you start, and tell them to reload when you finish.
 4. Batch where allowed (up to 25 objects per `update_nodes` / `style_poster_node` call, atomic) and don't make one call per word.
 
@@ -126,7 +126,7 @@ The tool defaults are **below** these (text 30, caption 24, title 96, header 48)
 | Orient | `whoami`, `list_sketches`, `list_folders`, `search_templates` | Find an existing poster or a template before creating from scratch. |
 | Create | `create_sketch` (kind `poster`) or `create_sketch_from_template` | A new poster is **empty**: its layout begins with the first `add_poster_section`. Templates in the gallery can be empty placeholders. If the copy is empty, build it as a blank poster. |
 | **Canvas** | `get_poster_settings`, `set_poster_canvas` | **Set the size first** (§3.5): fonts, padding and gaps are px and do not scale with the canvas. |
-| Read | `get_sketch_outline`, `list_nodes` | Section ids, block ids, the `revision`. For posters `list_nodes` also gives each node's `style` (every setting its side panel shows) and each section's `share` (`widthPct` / `heightPct` of the poster). |
+| Read | `get_sketch_outline`, `list_nodes` | Section ids, block ids, the `etag`. For posters `list_nodes` also gives each node's `style` (every setting its side panel shows) and each section's `share` (`widthPct` / `heightPct` of the poster). |
 | Layout | `add_poster_section`, `resize_poster_sections`, `resize_poster_blocks` | Add by `placement` / `nextTo`, then **resize** the dividers and the block shares (§3.2). |
 | Content | `add_poster_text`, `add_poster_header`, `attach_poster_caption` | text/caption ≤ 4000 chars · ≤ 20 blocks per section · ≤ 30 sections. |
 | Data | `list_datasets`, `get_dataset_columns`, `create_dataset` (**needs `sketchId`**; pasted CSV, ≤ 5000 rows × 50 cols; name: letters, digits, space, `_ . ( ) -`, ≤ 80), `list_graphs`, `create_graph`, `update_graph`, `render_graph` | Charts the poster needs. Preview with `render_graph` before placing. Chart types: column, barh (horizontal bar), box, violin, mean_point, mean_line, scatter, doseresponse, line, pie, donut, heatmap, well_plate. |
@@ -271,7 +271,7 @@ Follow in order. Report progress in one line per phase.
 
 **Phase 1: Plan (no tool calls).** After the question round (§1), write the key finding (≤ 20 words), the 3–4 takeaways, the canvas size, the theme and colours, the section list with word budgets, which graphs and which diagram go where (from ★1 and ★2). Show this to the user in ≤ 10 lines and proceed unless they object, or stop and ask if the study itself is unclear.
 
-**Phase 2: Create and set the canvas.** `create_sketch(kind=poster, name=<short title>)` (or a template), then `set_poster_canvas` with the size (and `backgroundColor` if one was chosen): **before any text**, because type does not rescale (§3.5). `get_sketch_outline` for the `revision`.
+**Phase 2: Create and set the canvas.** `create_sketch(kind=poster, name=<short title>)` (or a template), then `set_poster_canvas` with the size (and `backgroundColor` if one was chosen): **before any text**, because type does not rescale (§3.5). `get_sketch_outline` for the `etag`.
 
 **Phase 3: Layout skeleton.** Add sections with `add_poster_section` and meaningful `header` text (sentence case: "Background", "Methods", "Results", "Conclusions", plus "Acknowledgements" / "References" small and low). **Title banner last.** Then **tune the proportions with `resize_poster_sections`** (figure columns wider, footer thin, title banner the height the title needs). `list_nodes` shows each section's `share` (`widthPct` / `heightPct`). `render_poster` once to confirm the grid.
 

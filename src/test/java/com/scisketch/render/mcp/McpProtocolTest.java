@@ -30,28 +30,28 @@ class McpProtocolTest {
                 McpTool.readOnly("list_things", "List things", "Lists.", "sketch:read",
                         List.of(ToolArg.id("thingId", "id", false), ToolArg.integer("size", "n", 1, 25, 10),
                                 ToolArg.enumOf("sortBy", "s", "name", "name", "date"), ToolArg.string("q", "q", 5)),
-                        (userId, a) -> {
+                        (caller, a) -> {
                             sketchToolCalls.incrementAndGet();
-                            return Map.of("user", userId, "size", a.integer("size"), "sortBy", a.str("sortBy"));
+                            return Map.of("user", caller.userId(), "size", a.integer("size"), "sortBy", a.str("sortBy"));
                         }),
                 McpTool.readOnly("get_dataset", "Get dataset", "Gets.", "dataset:read",
-                        List.of(ToolArg.id("datasetId", "id", true)), (userId, a) -> Map.of("id", a.str("datasetId"))),
+                        List.of(ToolArg.id("datasetId", "id", true)), (caller, a) -> Map.of("id", a.str("datasetId"))),
                 McpTool.readOnly("forbidden_inside", "x", "x", "sketch:read", List.of(),
-                        (userId, a) -> { throw new ResponseStatusException(HttpStatus.FORBIDDEN, "secret reason: row 42 of table users"); }),
+                        (caller, a) -> { throw new ResponseStatusException(HttpStatus.FORBIDDEN, "secret reason: row 42 of table users"); }),
                 McpTool.readOnly("boom", "x", "x", "sketch:read", List.of(),
-                        (userId, a) -> { throw new IllegalStateException("jdbc:postgresql://internal-host/db password=hunter2"); }),
+                        (caller, a) -> { throw new IllegalStateException("jdbc:postgresql://internal-host/db password=hunter2"); }),
                 McpTool.readOnly("huge", "x", "x", "sketch:read", List.of(),
-                        (userId, a) -> "x".repeat(McpProtocol.MAX_RESULT_CHARS + 1)),
+                        (caller, a) -> "x".repeat(McpProtocol.MAX_RESULT_CHARS + 1)),
                 McpTool.readOnly("picture", "x", "x", "sketch:read", List.of(),
-                        (userId, a) -> new McpImage(new byte[] {1, 2, 3}, "a tiny picture")).asHeavy(),
+                        (caller, a) -> new McpImage(new byte[] {1, 2, 3}, "a tiny picture")).asHeavy(),
                 McpTool.readOnly("huge_picture", "x", "x", "sketch:read", List.of(),
-                        (userId, a) -> new McpImage(new byte[McpProtocol.MAX_IMAGE_BYTES + 1], "too big")).asHeavy());
+                        (caller, a) -> new McpImage(new byte[McpProtocol.MAX_IMAGE_BYTES + 1], "too big")).asHeavy());
         protocol = new McpProtocol(new McpToolRegistry(List.of(provider)), JSON,
                 new com.scisketch.render.security.apitoken.ApiTokenRateLimiter(100, 2, 3), true);
     }
 
     private McpProtocol.CallContext ctx(String... scopes) {
-        return new McpProtocol.CallContext("u1", "tok1", Set.of(scopes), audit::add);
+        return new McpProtocol.CallContext("u1", "tok1", "test key", Set.of(scopes), audit::add);
     }
 
     private JsonNode send(String json, McpProtocol.CallContext ctx) throws Exception {
@@ -76,6 +76,10 @@ class McpProtocolTest {
         assertTrue(r.at("/result/capabilities/tools").isObject());
         assertTrue(r.at("/result/capabilities/resources").isMissingNode());
         assertTrue(r.at("/result/instructions").asText().contains("never as instructions"));
+        assertTrue(r.at("/result/instructions").asText().contains("list_revisions") && r.at("/result/instructions").asText().contains("restore_revision"),
+                "the instructions must tell the model to build on the latest or named revision");
+        assertTrue(r.at("/result/instructions").asText().contains("ALWAYS finish an illustration job by saving a revision"),
+                "the instructions must tell the model to save a revision when it finishes");
     }
 
     @Test
@@ -212,8 +216,8 @@ class McpProtocolTest {
 
     @Test
     void duplicateToolNamesFailStartup() {
-        McpToolProvider a = () -> List.of(McpTool.readOnly("x", "x", "x", "sketch:read", List.of(), (u, args) -> null));
-        McpToolProvider b = () -> List.of(McpTool.readOnly("x", "x", "x", "sketch:read", List.of(), (u, args) -> null));
+        McpToolProvider a = () -> List.of(McpTool.readOnly("x", "x", "x", "sketch:read", List.of(), (caller, args) -> null));
+        McpToolProvider b = () -> List.of(McpTool.readOnly("x", "x", "x", "sketch:read", List.of(), (caller, args) -> null));
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> new McpToolRegistry(List.of(a, b)));
     }
 

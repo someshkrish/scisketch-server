@@ -24,11 +24,11 @@ import java.util.concurrent.locks.ReentrantLock;
  * <ul>
  *   <li>everything goes through {@link SketchController} (the same code the web editor uses), so access
  *       checks, storage quota, slide metadata, file references and thumbnail refresh all still happen;</li>
- *   <li>an edit must quote the {@code revision} (a content hash) the caller read; if the saved content
+ *   <li>an edit must quote the {@code etag} (a content hash) the caller read; if the saved content
  *       differs -- the user edited meanwhile -- the edit is refused instead of overwriting their work;</li>
  *   <li>read-compare-write runs under a per-sketch lock so two tool calls cannot interleave.</li>
  * </ul>
- * Limit: the web editor's autosave does not take this lock or check revisions, so an edit made while the
+ * Limit: the web editor's autosave does not take this lock or check etags, so an edit made while the
  * sketch is open in the editor can still be overwritten by the next autosave (and vice versa). The tool
  * descriptions tell the model to say so.
  */
@@ -48,7 +48,7 @@ public class SketchEditor {
     }
 
     /** A sketch's parsed scene-graph document plus what an edit needs to know about it. */
-    public record Snapshot(ObjectNode doc, String revision, int type, boolean canEdit, String name) {
+    public record Snapshot(ObjectNode doc, String etag, int type, boolean canEdit, String name) {
         public boolean poster() {
             return SceneOps.isPoster(type);
         }
@@ -60,7 +60,7 @@ public class SketchEditor {
         Object apply(ObjectNode doc, boolean poster);
     }
 
-    public record EditResult(String revision, Object result) {
+    public record EditResult(String etag, Object result) {
     }
 
     public Snapshot read(String userId, String sketchId) {
@@ -73,33 +73,33 @@ public class SketchEditor {
         } catch (IOException e) {
             throw new McpToolException("This sketch's saved content could not be read.");
         }
-        return new Snapshot(doc, revisionOf(raw), info.path("type").asInt(1), "EDIT".equals(info.path("permission").asText()),
+        return new Snapshot(doc, etagOf(raw), info.path("type").asInt(1), "EDIT".equals(info.path("permission").asText()),
                 info.path("name").asText(""));
     }
 
     /**
      * Cheap pre-check for tools that do something costly or permanent (render and store a picture) BEFORE the edit: fails
-     * fast on a stale revision or a sketch the caller can't edit, so no orphan file is made. {@link #edit} re-checks under the lock.
+     * fast on a stale etag or a sketch the caller can't edit, so no orphan file is made. {@link #edit} re-checks under the lock.
      */
-    public Snapshot requireEditable(String userId, String sketchId, String expectedRevision) {
+    public Snapshot requireEditable(String userId, String sketchId, String expectedEtag) {
         Snapshot snap = read(userId, sketchId);
         if (!snap.canEdit()) throw new McpToolException("You only have view access to this sketch.");
-        if (!snap.revision().equals(expectedRevision)) {
-            throw new McpToolException("This sketch changed since you read it (your revision " + expectedRevision
-                    + ", current " + snap.revision() + "). Read it again with get_sketch_outline / list_nodes and redo the edit.");
+        if (!snap.etag().equals(expectedEtag)) {
+            throw new McpToolException("This sketch changed since you read it (your etag " + expectedEtag
+                    + ", current " + snap.etag() + "). Read it again with get_sketch_outline / list_nodes and redo the edit.");
         }
         return snap;
     }
 
-    public EditResult edit(String userId, String sketchId, String expectedRevision, Mutation mutation) {
+    public EditResult edit(String userId, String sketchId, String expectedEtag, Mutation mutation) {
         Lock lock = locks[Math.floorMod(sketchId.hashCode(), LOCK_STRIPES)];
         lock.lock();
         try {
             Snapshot snap = read(userId, sketchId);
             if (!snap.canEdit()) throw new McpToolException("You only have view access to this sketch.");
-            if (!snap.revision().equals(expectedRevision)) {
-                throw new McpToolException("This sketch changed since you read it (your revision " + expectedRevision
-                        + ", current " + snap.revision() + "). Read it again with get_sketch_outline / list_nodes and redo the edit.");
+            if (!snap.etag().equals(expectedEtag)) {
+                throw new McpToolException("This sketch changed since you read it (your etag " + expectedEtag
+                        + ", current " + snap.etag() + "). Read it again with get_sketch_outline / list_nodes and redo the edit.");
             }
             Object result = mutation.apply(snap.doc(), snap.poster());
             // The editor takes a sketch's title from the document and sends it back on every autosave, so a document
@@ -118,7 +118,7 @@ public class SketchEditor {
             if (saved.getStatusCode().isError()) {
                 throw new McpToolException(McpProtocol.describe(saved.getStatusCode().value()));
             }
-            return new EditResult(revisionOf(bytes), result);
+            return new EditResult(etagOf(bytes), result);
         } finally {
             lock.unlock();
         }
@@ -145,7 +145,7 @@ public class SketchEditor {
     }
 
     /** Short content hash used as the optimistic-concurrency token. */
-    public static String revisionOf(byte[] bytes) {
+    public static String etagOf(byte[] bytes) {
         try {
             byte[] sha = MessageDigest.getInstance("SHA-256").digest(bytes);
             return HexFormat.of().formatHex(sha, 0, 8);

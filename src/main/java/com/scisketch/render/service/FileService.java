@@ -210,8 +210,9 @@ public class FileService {
     /**
      * Resolves a Graph.imageFile reference from a client-supplied "image" value that
      * may be a bare fileId (steady state — the client echoes back what buildItemsList
-     * gave it) or a legacy "...?key=<key>" URL pointing at a raw, never-tracked object
-     * (the chart-base64 preview flow, written directly by scisketch-utils). Returns
+     * gave it) or a "...?key=<key>" URL pointing at a raw, not-yet-tracked object (the
+     * chart-base64 flow: scisketch-platform writes the PNG and returns that URL shape, and
+     * this is the point it gets registered as an owned file). Returns
      * null for null/blank/unrecognized input rather than throwing, since this is
      * user-supplied data being merged into an entity, not a security-checked read.
      */

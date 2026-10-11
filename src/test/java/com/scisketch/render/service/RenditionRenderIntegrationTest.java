@@ -94,8 +94,8 @@ class RenditionRenderIntegrationTest {
                     return fileAssetRepository.saveAndFlush(f);
                 });
         when(platform.renderSlide(any(), anyString(), anyDouble())).thenReturn(png(480, 336));
-        service = new RenditionRenderService(sketchRepository, assetRepository, fileService, inliner, platform, txManager, "bucket", Runnable::run);
-        renditionService = new RenditionService(assetRepository, fileService);
+        service = new RenditionRenderService(sketchRepository, assetRepository, fileService, SketchContentTestSupport.plain(), inliner, platform, txManager, "bucket", Runnable::run);
+        renditionService = new RenditionService(assetRepository, fileService, SketchContentTestSupport.plain());
 
         jdbc.update("INSERT INTO users (id, email, display_name, created_at, updated_at) VALUES ('owner','o@x.io','Owner',now(),now())");
         jdbc.update("INSERT INTO files (id, user_id, category, bucket, path, size_mb, is_public, created_at, updated_at) "
@@ -305,7 +305,7 @@ class RenditionRenderIntegrationTest {
     @Test
     void requestsThatArriveWhileAPassIsQueuedAreCoveredByThatSinglePass() throws Exception {
         List<Runnable> queued = new ArrayList<>();
-        RenditionRenderService coalescing = new RenditionRenderService(sketchRepository, assetRepository, fileService, inliner,
+        RenditionRenderService coalescing = new RenditionRenderService(sketchRepository, assetRepository, fileService, SketchContentTestSupport.plain(), inliner,
                 platform, txManager, "bucket", queued::add);
         String json = sceneJson(1, 960, 672);
         scene(json);
@@ -327,7 +327,7 @@ class RenditionRenderIntegrationTest {
     @Test
     void aRequestThatArrivesWhileAPassIsRunningCausesExactlyOneRerun() throws Exception {
         List<Runnable> queued = new ArrayList<>();
-        RenditionRenderService coalescing = new RenditionRenderService(sketchRepository, assetRepository, fileService, inliner,
+        RenditionRenderService coalescing = new RenditionRenderService(sketchRepository, assetRepository, fileService, SketchContentTestSupport.plain(), inliner,
                 platform, txManager, "bucket", queued::add);
         String json = sceneJson(1, 960, 672);
         scene(json);
@@ -349,7 +349,7 @@ class RenditionRenderIntegrationTest {
     @Test
     void differentSketchesAreNotCoalescedTogether() {
         List<Runnable> queued = new ArrayList<>();
-        RenditionRenderService s = new RenditionRenderService(sketchRepository, assetRepository, fileService, inliner,
+        RenditionRenderService s = new RenditionRenderService(sketchRepository, assetRepository, fileService, SketchContentTestSupport.plain(), inliner,
                 platform, txManager, "bucket", queued::add);
         s.enqueue("a");
         s.enqueue("b");

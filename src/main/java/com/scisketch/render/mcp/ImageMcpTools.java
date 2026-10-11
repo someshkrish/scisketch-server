@@ -14,6 +14,7 @@ import com.scisketch.render.repository.UsersRepository;
 import com.scisketch.render.service.FileAccessService;
 import com.scisketch.render.service.FileService;
 import com.scisketch.render.service.ImageImportService;
+import com.scisketch.render.service.PlatformRenderClient;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
@@ -56,8 +57,8 @@ public class ImageMcpTools implements McpToolProvider {
     private static final double MAX_SOURCE_MB = 25;
 
     private static final ToolArg SKETCH_ID = ToolArg.id("sketchId", "The sketch to add the image to", true);
-    private static final ToolArg REVISION = ToolArg.requiredString("revision",
-            "The `revision` from your latest get_sketch_outline / list_nodes / edit result.", 32);
+    private static final ToolArg ETAG = ToolArg.requiredString("etag",
+            "The `etag` from your latest get_sketch_outline / list_nodes / edit result.", 32);
     private static final List<ToolArg> SOURCE = List.of(
             ToolArg.id("fileId", "SOURCE 1: one of the user's uploaded images (from list_uploads)", false),
             ToolArg.id("sourceSketchId", "SOURCE 2: an illustration whose slide is imported as a picture (use with sourceSlideId)", false),
@@ -91,23 +92,28 @@ public class ImageMcpTools implements McpToolProvider {
 
     @Override
     public List<McpTool> tools() {
-        List<ToolArg> illustrationArgs = new ArrayList<>(List.of(SKETCH_ID, REVISION,
+        List<ToolArg> illustrationArgs = new ArrayList<>(List.of(SKETCH_ID, ETAG,
                 ToolArg.id("slideId", "The slide to put it on (default: the first slide)", false),
                 ToolArg.number("x", "Left edge in slide pixels (default 40)", -5000, 5000, false),
                 ToolArg.number("y", "Top edge in slide pixels (default 40)", -5000, 5000, false),
                 ToolArg.number("width", "Width in slide pixels; the height follows the picture's proportions unless you also give it", 1, 20000, false),
                 ToolArg.number("height", "Height in slide pixels", 1, 20000, false)));
         illustrationArgs.addAll(SOURCE);
+        illustrationArgs.add(ToolArg.enumOf("graphFit", "For a redrawn graph: placement (default) draws the chart at the size it is placed (width x height, 480 px wide if not given), so its text keeps "
+                + "its real point size on the slide (1 pt = 1.33 px: the default 10 pt ticks are 13 px); native draws it about 9 in wide and scales it down, which shrinks its text with it",
+                "placement", "placement", "native"));
+        illustrationArgs.add(RenderMcpTools.SHOW_CHART_TITLE);
 
-        List<ToolArg> posterArgs = new ArrayList<>(List.of(SKETCH_ID, REVISION,
+        List<ToolArg> posterArgs = new ArrayList<>(List.of(SKETCH_ID, ETAG,
                 ToolArg.id("sectionId", "The section (or title banner) to add the image frame to, from list_nodes", true),
                 ToolArg.enumOf("fit", "How the picture sits in its frame: contain = whole picture visible (default), cover = fills the frame and may crop, fill = stretches",
                         "contain", "contain", "cover", "fill")));
+        posterArgs.add(RenderMcpTools.SHOW_CHART_TITLE);
         posterArgs.add(ToolArg.id("replaceNodeId", "Swap the picture in this EXISTING frame (the editor's Change image) instead of adding a new frame: it keeps its fit, zoom and offset. "
                 + "Give the frame's own section as sectionId", false));
         posterArgs.addAll(SOURCE);
 
-        List<ToolArg> backgroundArgs = List.of(SKETCH_ID, REVISION,
+        List<ToolArg> backgroundArgs = List.of(SKETCH_ID, ETAG,
                 ToolArg.enumOf("action", "set (default) puts one of the user's uploads behind the whole poster; clear removes the background image", "set", "set", "clear"),
                 ToolArg.id("fileId", "For action=set: one of the user's uploaded images (from list_uploads)", false));
 
@@ -120,8 +126,8 @@ public class ImageMcpTools implements McpToolProvider {
                         List.of(ToolArg.string("search", "Filter by file name", 100),
                                 ToolArg.integer("page", "0-based page number", 0, 1000, 0),
                                 ToolArg.integer("size", "Items per page (max 25)", 1, 25, 10)),
-                        (userId, a) -> {
-                            JsonNode res = McpSupport.body(mapper, uploads.listUploads(userId, a.integer("page"), a.integer("size"), a.str("search")));
+                        (caller, a) -> {
+                            JsonNode res = McpSupport.body(mapper, uploads.listUploads(caller.userId(), a.integer("page"), a.integer("size"), a.str("search")));
                             List<Map<String, Object>> items = new ArrayList<>();
                             for (JsonNode f : cap(content(res), a.integer("size"))) {
                                 Map<String, Object> m = new LinkedHashMap<>();
@@ -146,7 +152,7 @@ public class ImageMcpTools implements McpToolProvider {
                                 + "which counts toward the user's storage. Without width/height the picture is fitted to 480 px keeping its proportions; "
                                 + "move or resize it later with update_nodes, and check the result with render_slide. " + EDITOR_NOTE,
                         "sketch:write", false, illustrationArgs,
-                        (userId, a) -> addImage(userId, a)).asHeavy(),
+                        (caller, a) -> addImage(caller.userId(), a)).asHeavy(),
 
                 McpTool.write("add_poster_image", "Add a picture to a poster section",
                         "Add an image frame, already showing the picture, at the bottom of a poster section's content area: one of the user's uploads "
@@ -154,29 +160,30 @@ public class ImageMcpTools implements McpToolProvider {
                                 + "takes its share of the section automatically; add a caption underneath with add_poster_text kind=caption, and check the "
                                 + "layout with render_poster. Up to " + PosterOps.MAX_CONTENT_PER_SECTION + " blocks per section. " + EDITOR_NOTE,
                         "sketch:write", false, posterArgs,
-                        (userId, a) -> addPosterImage(userId, a)).asHeavy(),
+                        (caller, a) -> addPosterImage(caller.userId(), a)).asHeavy(),
 
                 McpTool.write("set_poster_background_image", "Set or clear the poster's background image",
                         "The canvas bar's background-image button: put one of the user's uploaded pictures behind all the sections (it is drawn at the canvas size), or clear it. "
                                 + "Use a subtle, light picture (text sits on the sections' own backgrounds, which stay on top). Pictures from outside SciSketch must be uploaded first "
                                 + "(list_uploads). Saved straight to the poster; if the user has it open in the editor their next autosave can overwrite it, so ask them to close it first.",
                         "sketch:write", false, backgroundArgs,
-                        (userId, a) -> setBackground(userId, a)));
+                        (caller, a) -> setBackground(caller.userId(), a)));
     }
 
     // ---- placing -------------------------------------------------------------------------------------
 
     private Object addImage(String userId, ToolArgs a) {
         String sketchId = a.str("sketchId");
-        SketchEditor.Snapshot pre = editor.requireEditable(userId, sketchId, a.str("revision"));
+        SketchEditor.Snapshot pre = editor.requireEditable(userId, sketchId, a.str("etag"));
         if (pre.poster()) throw new McpToolException("This is a poster; use add_poster_image.");
         Placed image = resolve(userId, sketchId, a, true);
 
-        SketchEditor.EditResult r = editor.edit(userId, sketchId, a.str("revision"), (doc, poster) -> {
+        SketchEditor.EditResult r = editor.edit(userId, sketchId, a.str("etag"), (doc, poster) -> {
             if (poster) throw new McpToolException("This is a poster; use add_poster_image.");
             SceneOps.bootstrapIllustration(doc);
             ObjectNode graph = SceneOps.graphFor(doc, false, a.str("slideId"));
-            String id = SceneOps.addImage(graph, image.url(), image.width(), image.height(), a.number("width"), a.number("height"),
+            double[] size = placedSize(a, image);
+            String id = SceneOps.addImage(graph, image.url(), image.width(), image.height(), size[0] > 0 ? size[0] : null, size[1] > 0 ? size[1] : null,
                     a.has("x") ? a.number("x") : 40, a.has("y") ? a.number("y") : 40);
             ObjectNode props = (ObjectNode) graph.path("nodes").path(id).path("properties");
             Map<String, Object> m = new LinkedHashMap<>();
@@ -189,13 +196,30 @@ public class ImageMcpTools implements McpToolProvider {
         return result(r, image);
     }
 
+    /** Placed when none is asked for: the width SceneOps gives a picture without one (and the width a graph is drawn for). */
+    static final double DEFAULT_PLACED_WIDTH = 480;
+
+    /**
+     * The width / height (0 = not given) to place {@code image} at. A chart drawn for a placement and given BOTH width and height is placed INSIDE that
+     * box keeping the picture's proportions: it was drawn at about that shape, but the figure is tight-cropped, so stretching it to the box would
+     * distort the text a little.
+     */
+    private static double[] placedSize(ToolArgs a, Placed image) {
+        double w = a.has("width") ? a.number("width") : 0, h = a.has("height") ? a.number("height") : 0;
+        if (image.origin().startsWith("graph (redrawn for") && w > 0 && h > 0 && image.width() > 0 && image.height() > 0) {
+            double scale = Math.min(w / image.width(), h / image.height());
+            return new double[] {image.width() * scale, image.height() * scale};
+        }
+        return new double[] {w, h};
+    }
+
     private Object addPosterImage(String userId, ToolArgs a) {
         String sketchId = a.str("sketchId");
-        SketchEditor.Snapshot pre = editor.requireEditable(userId, sketchId, a.str("revision"));
+        SketchEditor.Snapshot pre = editor.requireEditable(userId, sketchId, a.str("etag"));
         if (!pre.poster()) throw new McpToolException("This is an illustration; use add_image.");
         Placed image = resolve(userId, sketchId, a, false);
 
-        SketchEditor.EditResult r = editor.edit(userId, sketchId, a.str("revision"), (doc, poster) -> {
+        SketchEditor.EditResult r = editor.edit(userId, sketchId, a.str("etag"), (doc, poster) -> {
             if (!poster) throw new McpToolException("This is an illustration; use add_image.");
             posters.bootstrap(doc);
             if (a.has("replaceNodeId")) return posters.replaceImage(doc, a.str("replaceNodeId"), image.fileId(), image.url(), image.width(), image.height());
@@ -206,7 +230,7 @@ public class ImageMcpTools implements McpToolProvider {
 
     private Object setBackground(String userId, ToolArgs a) {
         String sketchId = a.str("sketchId");
-        SketchEditor.Snapshot pre = editor.requireEditable(userId, sketchId, a.str("revision"));
+        SketchEditor.Snapshot pre = editor.requireEditable(userId, sketchId, a.str("etag"));
         if (!pre.poster()) throw new McpToolException("Only posters have a background image.");
         boolean clear = "clear".equals(a.str("action"));
         Placed image = null;
@@ -215,7 +239,7 @@ public class ImageMcpTools implements McpToolProvider {
             image = fromUpload(userId, a.str("fileId"), false);
         }
         final Placed chosen = image;
-        SketchEditor.EditResult r = editor.edit(userId, sketchId, a.str("revision"), (doc, poster) -> {
+        SketchEditor.EditResult r = editor.edit(userId, sketchId, a.str("etag"), (doc, poster) -> {
             if (!poster) throw new McpToolException("Only posters have a background image.");
             posters.bootstrap(doc);
             posters.setBackgroundImage(doc, chosen == null ? null : chosen.url());
@@ -224,7 +248,7 @@ public class ImageMcpTools implements McpToolProvider {
             return m;
         });
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("revision", r.revision());
+        out.put("etag", r.etag());
         @SuppressWarnings("unchecked") Map<String, Object> res = (Map<String, Object>) r.result();
         out.putAll(res);
         if (chosen != null) out.put("fileId", chosen.fileId());
@@ -235,7 +259,7 @@ public class ImageMcpTools implements McpToolProvider {
     @SuppressWarnings("unchecked")
     private Object result(SketchEditor.EditResult r, Placed image) {
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("revision", r.revision());
+        out.put("etag", r.etag());
         out.putAll((Map<String, Object>) r.result());
         out.put("fileId", image.fileId());
         out.put("imagePixels", image.width() > 0 ? image.width() + "x" + image.height() : "unknown");
@@ -270,8 +294,14 @@ public class ImageMcpTools implements McpToolProvider {
             origin = "graph (saved preview)";
         } else {
             RenderMcpTools.GraphDraw d = renders.prepare(userId, a.str("graphId"));
-            img = imports.importGraph(user, targetSketchId, a.str("graphId"), d.chartType(), d.body(), a.integer("dpi"));
-            origin = "graph (redrawn)";
+            boolean showTitle = !"no".equals(a.str("showChartTitle"));
+            boolean fit = needSize && !"native".equals(a.str("graphFit"));   // an illustration: we know the size it is placed at
+            // a lone height draws the figure by its height (the width follows); neither = the default placement width
+            Double placedW = fit ? (a.has("width") ? a.number("width") : a.has("height") ? null : (Double) DEFAULT_PLACED_WIDTH) : null;
+            Double placedH = fit && a.has("height") ? a.number("height") : null;
+            img = imports.importGraph(user, targetSketchId, a.str("graphId"), d.chartType(), d.body(), a.integer("dpi"),
+                    PlatformRenderClient.ChartFigure.forPlacement(placedW, placedH, showTitle));
+            origin = !fit ? "graph (redrawn)" : "graph (redrawn for a " + (placedW != null ? Math.round(placedW) + (placedH != null ? "x" + Math.round(placedH) : "") + " px" : "height " + Math.round(placedH) + " px") + " placement)";
         }
         return new Placed(img.fileId(), img.url(), img.width(), img.height(), origin);
     }
