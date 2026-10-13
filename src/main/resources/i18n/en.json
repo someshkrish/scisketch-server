@@ -213,6 +213,8 @@
   "common.serverError.message": "The server ran into a problem. Please try again in a moment.",
   "common.networkError.title": "Connection problem",
   "common.networkError.message": "Couldn't reach the server. Check your internet connection and try again.",
+  "common.unsavedExpired.title": "Edits not saved",
+  "common.unsavedExpired.message": "Your last edits were not saved: your session expired.",
   "common.gotIt": "Got it",
   "common.loadingEllipsis": "Loading…",
   "common.maybeLater": "Maybe later",
