@@ -1033,8 +1033,10 @@ public class DatasetController {
     }
 
     private void requireProjectAccess(String projectId, String userId, AccessLevel minLevel) {
+        // A blank id would otherwise reach the S3 key ("datasets/<user>//...") and fail as a 500, or create
+        // an orphan dataset with no project, so reject it up front as a client error.
         if (projectId == null || projectId.isBlank()) {
-            return;
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "project_id is required");
         }
         accessControlService.requireAccess(ResourceType.SKETCH, projectId, userId, minLevel);
     }
