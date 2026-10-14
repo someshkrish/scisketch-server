@@ -588,35 +588,23 @@ public class DatasetController {
             }
 
             String filename = file.getOriginalFilename();
-            String s3Key = "datasets/" + UUID.randomUUID().toString() + "_" + filename;
-
-            if (projectId != null && !projectId.isBlank()) {
-                String ext = "";
-                if (filename != null && filename.contains(".")) {
-                    ext = filename.substring(filename.lastIndexOf('.') + 1).toLowerCase();
-                }
-                try (InputStream is = file.getInputStream()) {
-                    if ("csv".equals(ext)) {
-                        parseAndUploadCsv(is, userId, projectId, user, filename);
-                    } else if ("xlsx".equals(ext) || "xls".equals(ext)) {
-                        parseAndUploadExcel(is, userId, projectId, user, filename);
-                    } else {
-                        return ResponseEntity.badRequest().body(Map.of("error", "Unsupported file type: " + ext));
-                    }
-                }
-                return ResponseEntity.ok(Map.of(
-                        "status", "PROCESSED",
-                        "filename", filename
-                ));
-            } else {
-                byte[] data = file.getBytes();
-                FileAsset uploaded = fileService.upload(bucket, s3Key, data, file.getContentType(), user, FileCategory.UPLOAD);
-
-                return ResponseEntity.ok(Map.of(
-                        "fileId", uploaded.getId(),
-                        "filename", filename
-                ));
+            String ext = "";
+            if (filename != null && filename.contains(".")) {
+                ext = filename.substring(filename.lastIndexOf('.') + 1).toLowerCase();
             }
+            try (InputStream is = file.getInputStream()) {
+                if ("csv".equals(ext)) {
+                    parseAndUploadCsv(is, userId, projectId, user, filename);
+                } else if ("xlsx".equals(ext) || "xls".equals(ext)) {
+                    parseAndUploadExcel(is, userId, projectId, user, filename);
+                } else {
+                    return ResponseEntity.badRequest().body(Map.of("error", "Unsupported file type: " + ext));
+                }
+            }
+            return ResponseEntity.ok(Map.of(
+                    "status", "PROCESSED",
+                    "filename", filename
+            ));
         } catch (ResponseStatusException e) {
             throw e;
         } catch (Exception e) {
