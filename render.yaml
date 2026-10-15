@@ -28,15 +28,12 @@ services:
         sync: false
       - key: S3_REGION
         value: auto
+      # scisketch-platform's public onrender.com URL (replaces scisketch-utils + node-microservice)
       - key: SCISKETCH_UTILS_URL
         sync: false
-      - key: SCISKETCH_UTILS_TOKEN
+      - key: SPRING_SERVICE_SECRET
         sync: false
-      - key: EXPORT_MICROSERVICE_URL
-        sync: false
-      - key: EXPORT_NODE_INTERNAL_TOKEN
-        sync: false
-      - key: EXPORT_CALLBACK_TOKEN
+      - key: PLATFORM_SERVICE_SECRET
         sync: false
       - key: SPRING_APPLICATION_URL
         sync: false
