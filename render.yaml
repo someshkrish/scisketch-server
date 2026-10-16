@@ -31,6 +31,11 @@ services:
       # scisketch-platform's public onrender.com URL (replaces scisketch-utils + node-microservice)
       - key: SCISKETCH_UTILS_URL
         sync: false
+      # Same platform URL again, under the name PlatformRenderClient / ExportService / ThumbnailRenderService
+      # read (export.microservice.url). Without it they fall back to a Docker hostname Render can't resolve,
+      # and every render, lint and thumbnail call fails.
+      - key: EXPORT_MICROSERVICE_URL
+        value: https://scisketch-platform.onrender.com
       - key: SPRING_SERVICE_SECRET
         sync: false
       - key: PLATFORM_SERVICE_SECRET
