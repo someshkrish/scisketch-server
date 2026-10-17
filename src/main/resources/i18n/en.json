@@ -1039,6 +1039,7 @@
   "sketch.iconsPanel.title.lines": "Lines",
   "sketch.iconsPanel.title.shapes": "Shapes",
   "sketch.layersPanel.empty": "Nothing on this slide yet",
+  "sketch.layersPanel.lockedByInstance": "Part of a symbol \u2014 use Edit master to change its lock",
   "sketch.layersPanel.moveDown": "Move down",
   "sketch.layersPanel.moveUp": "Move up",
   "sketch.layersPanel.title": "Layers",
