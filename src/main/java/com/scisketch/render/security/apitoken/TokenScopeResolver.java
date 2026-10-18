@@ -26,7 +26,8 @@ public class TokenScopeResolver {
             "/internal/",
             "/accounts/",
             "/cloud/",
-            "/organizations/");
+            "/organizations/",
+            "/oauth/");
 
     private final RequestMappingHandlerMapping handlerMapping;
 

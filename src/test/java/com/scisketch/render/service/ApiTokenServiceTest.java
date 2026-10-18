@@ -91,7 +91,7 @@ class ApiTokenServiceTest {
 
     @Test
     void enforcesTheActiveTokenCap() {
-        when(tokens.countByUser_IdAndRevokedAtIsNullAndExpiresAtAfter(eq("u1"), any())).thenReturn(20L);
+        when(tokens.countByUser_IdAndKindAndRevokedAtIsNullAndExpiresAtAfter(eq("u1"), eq("PAT"), any())).thenReturn(20L);
         assertThrows(ResponseStatusException.class, () -> service.create("u1", "o1", "x", Set.of("sketch:read"), null));
     }
 

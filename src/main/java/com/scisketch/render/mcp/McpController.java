@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.scisketch.render.filter.ApiTokenAuthFilter;
 import com.scisketch.render.security.apitoken.ApiTokenAuthentication;
 import com.scisketch.render.security.apitoken.TokenScope;
+import com.scisketch.render.security.oauth.OAuthProperties;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
@@ -24,6 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 /**
  * The MCP endpoint ({@code /mcp}) -- lets Claude use SciSketch through the user's own API token.
@@ -49,11 +51,15 @@ public class McpController {
 
     public McpController(McpProtocol protocol, ObjectMapper mapper,
             @Value("${mcp.enabled:true}") boolean enabled,
-            @Value("${mcp.allowed-origins:}") String allowedOrigins) {
+            @Value("${mcp.allowed-origins:}") String allowedOrigins,
+            OAuthProperties oauth) {
         this.protocol = protocol;
         this.mapper = mapper;
         this.enabled = enabled;
-        this.allowedOrigins = Arrays.stream(allowedOrigins.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList();
+        // Configured browser origins, plus the one built-in extension (it calls /mcp from its own origin).
+        this.allowedOrigins = Stream.concat(
+                Arrays.stream(allowedOrigins.split(",")).map(String::trim).filter(s -> !s.isEmpty()),
+                oauth.extensionOrigins().stream()).distinct().toList();
     }
 
     @PostMapping

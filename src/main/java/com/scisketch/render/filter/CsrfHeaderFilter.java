@@ -41,6 +41,11 @@ public class CsrfHeaderFilter extends OncePerRequestFilter {
             "/auth/v1/logout",
             "/auth/v1/providers",
             "/auth/v1/oauth/",
+            // OAuth machine endpoints: no cookie in play (code + PKCE verifier / refresh token prove the caller).
+            // The consent calls under /oauth/v1/ are NOT exempt: they use the session cookie.
+            "/oauth/token",
+            "/oauth/register",
+            "/oauth/revoke",
             "/internal/",
             "/health",
             "/actuator/",

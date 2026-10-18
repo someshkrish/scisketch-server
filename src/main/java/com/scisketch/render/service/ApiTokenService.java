@@ -90,7 +90,7 @@ public class ApiTokenService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Workspace not found"));
 
         LocalDateTime now = LocalDateTime.now();
-        if (apiTokenRepository.countByUser_IdAndRevokedAtIsNullAndExpiresAtAfter(userId, now) >= MAX_ACTIVE_TOKENS_PER_USER) {
+        if (apiTokenRepository.countByUser_IdAndKindAndRevokedAtIsNullAndExpiresAtAfter(userId, ApiToken.KIND_PAT, now) >= MAX_ACTIVE_TOKENS_PER_USER) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Token limit reached (" + MAX_ACTIVE_TOKENS_PER_USER + "). Revoke an unused token first.");
         }
@@ -108,9 +108,16 @@ public class ApiTokenService {
         return new CreatedToken(token, secret);
     }
 
+    /** The user's hand-made personal access tokens (approved apps are listed by {@link #listConnectedApps}). */
     @Transactional(readOnly = true)
     public List<ApiToken> list(String userId) {
-        return apiTokenRepository.findByUser_IdAndRevokedAtIsNullOrderByCreatedAtDesc(userId);
+        return apiTokenRepository.findByUser_IdAndKindAndRevokedAtIsNullOrderByCreatedAtDesc(userId, ApiToken.KIND_PAT);
+    }
+
+    /** Apps the user approved through OAuth, newest first. Revoking one uses {@link #revoke}. */
+    @Transactional(readOnly = true)
+    public List<ApiToken> listConnectedApps(String userId) {
+        return apiTokenRepository.findByUser_IdAndKindAndRevokedAtIsNullOrderByCreatedAtDesc(userId, ApiToken.KIND_OAUTH);
     }
 
     @Transactional

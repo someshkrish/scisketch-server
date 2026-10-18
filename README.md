@@ -6,10 +6,10 @@ Spring Boot backend for SciSketch — a scientific illustration and protein visu
 
 ## Database ER Diagram
 
-> **Tables** (44): `users`, `password_credentials`, `user_identities`, `revoked_tokens`, `user_session_state`, `user_preferences`, `organizations`, `org_memberships`, `org_staff`, `org_invite_codes`, `org_join_requests`, `notifications`, `files`, `folders`, `folder_shares`, `sketch_shares`, `resource_share_links`, `sketches`, `sketch_meta`, `sketch_file_refs`, `sketch_revisions`, `sketch_revision_base`, `sketch_render_assets`, `published_sketches`, `published_sketch_meta`, `published_sketch_metrics`, `user_published_sketches_mapping`, `datasets`, `sub_datasets`, `sheet_column_types`, `graphs`, `graph_configs`, `graph_filters`, `graph_style_overrides`, `analyses`, `protein_recent`, `icons`, `icon_categories`, `icon_subcategories`, `icon_tags`, `icon_parts`, `export_jobs`, `cloud_storage_connections`, `cloud_export_targets`
+> **Tables** (48): `users`, `password_credentials`, `user_identities`, `revoked_tokens`, `user_session_state`, `user_preferences`, `organizations`, `org_memberships`, `org_staff`, `org_invite_codes`, `org_join_requests`, `notifications`, `files`, `folders`, `folder_shares`, `sketch_shares`, `resource_share_links`, `sketches`, `sketch_meta`, `sketch_file_refs`, `sketch_revisions`, `sketch_revision_base`, `sketch_render_assets`, `published_sketches`, `published_sketch_meta`, `published_sketch_metrics`, `user_published_sketches_mapping`, `datasets`, `sub_datasets`, `sheet_column_types`, `graphs`, `graph_configs`, `graph_filters`, `graph_style_overrides`, `analyses`, `protein_recent`, `icons`, `icon_categories`, `icon_subcategories`, `icon_tags`, `icon_parts`, `export_jobs`, `cloud_storage_connections`, `cloud_export_targets`, `api_tokens`, `api_token_audit`, `oauth_clients`, `oauth_auth_codes`
 > **Enums** (stored as strings via `@Enumerated(EnumType.STRING)`): `AuthProvider`, `ProcessingStatus`, `SourceType`, `SharePermission`, `MembershipRole`, `MembershipStatus`, `JoinRequestStatus`, `NotificationType`, `FileCategory`, `CloudProvider`
 >
-> Flyway owns schema creation/changes in **both** dev and prod (`src/main/resources/db/migration/`, `V1`–`V12`: `V1`–`V10` one file per domain below, `V11` adds `sketch_file_refs` and `sketch_render_assets`, `V12` adds lookup indexes for the file-access rules — no live environment existed yet when this was set up, so the schema was written clean from the start rather than as incremental patches). Hibernate is `ddl-auto=validate`-only everywhere, never `create`/`update`. Dev's `app.db-init-mode` only controls whether/how Flyway runs on a given local startup — `cold` drops the schema and replays every migration from scratch, `warm` (the default) skips Flyway entirely and just boots against whatever schema is already there; see `JpaConfig`. See "Adding a schema change" below for how a new table or column ships incrementally from here on. The diagram below reflects the actual current schema, grouped by domain to stay readable; cross-domain relationships are called out under each group and in "Cross-domain relationships" at the end.
+> Flyway owns schema creation/changes in **both** dev and prod (`src/main/resources/db/migration/`, `V1`–`V12`: `V1`–`V10` one file per domain below, `V11` adds `sketch_file_refs` and `sketch_render_assets`, `V12` adds lookup indexes for the file-access rules, `V15` adds the OAuth tables (§11) — no live environment existed yet when this was set up, so the schema was written clean from the start rather than as incremental patches). Hibernate is `ddl-auto=validate`-only everywhere, never `create`/`update`. Dev's `app.db-init-mode` only controls whether/how Flyway runs on a given local startup — `cold` drops the schema and replays every migration from scratch, `warm` (the default) skips Flyway entirely and just boots against whatever schema is already there; see `JpaConfig`. See "Adding a schema change" below for how a new table or column ships incrementally from here on. The diagram below reflects the actual current schema, grouped by domain to stay readable; cross-domain relationships are called out under each group and in "Cross-domain relationships" at the end.
 
 ### Adding a schema change
 
@@ -681,6 +681,126 @@ erDiagram
 
 `cloud_storage_connections` and `cloud_export_targets` are not DB-linked to each other or to `export_jobs` — the connection is looked up by `(user_id, provider)` and the target by `(sketch_id, user_id, provider, format)` at delivery time, so each stays valid independently of any particular export run.
 
+### 11. OAuth (connected apps)
+
+Lets an app that is not the SciSketch website (the browser extension, claude.ai, ChatGPT, Perplexity, Claude Code) ask a signed-in user for permission and receive a revocable key limited to what was approved. The app never sees a password. Design and decisions: [`docs/notes-feature/OAUTH_PLAN.md`](../docs/notes-feature/OAUTH_PLAN.md) (workspace root); reference: root `DOCUMENTATION.md` §15 and `CLAUDE.md` convention #14. Added in migration `V15__oauth.sql`.
+
+**The one idea to remember: an approved app is a row in `api_tokens` with `kind = 'OAUTH'`** (called a *grant*). It is the same `sk_sci_…` key, scope list, workspace pin, audit trail and revocation as a personal access token, so `ApiTokenAuthFilter` and `@TokenScope` are unchanged and there is no second token store. On such a row `expires_at` is the access token's expiry (60 minutes); the refresh token has its own expiry (`refresh_expires_at`, 30 days, absolute cap 90).
+
+#### The flow
+
+Part 1: the app gets the user's approval and receives a one-time code.
+
+![OAuth flow, part 1: getting approved](docs/oauth/oauth-flow-1-approval.svg)
+
+| Step | What happens | Where in the code |
+|---|---|---|
+| 1 | The app opens the consent page with its `client_id`, `redirect_uri`, requested `scope`, a PKCE `code_challenge` and a random `state`. The page is part of the web app (`/oauth/authorize`); a signed-out user logs in first and comes back to it. | web app, `features/oauth` |
+| 2–3 | The page asks the server to check the request and gets back the app's name, the permissions it may be given and the user's workspaces. | `OAuthConsentController.info` → `OAuthService.validate` |
+| (user) | The user ticks or unticks permissions, picks a workspace, clicks Allow or Cancel. | web app |
+| 4–5 | The page sends the decision. The server freezes it into a one-time code (stored hashed, valid 60 s) and returns the address to send the browser to. | `OAuthConsentController.authorize` → `OAuthService.issueCode` |
+| 6 | The browser is redirected to the app's registered address with `code`, `state` and `iss`. | `OAuthService.redirectUrl` |
+
+Part 2: the app swaps the code for tokens, uses them, and renews them.
+
+![OAuth flow, part 2: getting and using tokens](docs/oauth/oauth-flow-2-tokens.svg)
+
+| Step | What happens | Where in the code |
+|---|---|---|
+| 7–9 | The app sends the code plus its PKCE verifier to `POST /oauth/token`. The server checks everything, burns the code, saves the grant and returns an access token (60 min) and a refresh token (30 days). | `OAuthController.token` → `OAuthService.exchangeCode` |
+| 10–11 | The app calls `/mcp` with `Authorization: Bearer <access token>`. The normal token filter looks the row up and enforces its scopes and workspace. | `ApiTokenAuthFilter`, `TokenScopeResolver` (unchanged) |
+| 12–13 | When the access token expires the app sends the refresh token. The server returns a new pair and the old refresh token stops working. | `OAuthService.refresh` |
+
+If `/mcp` is called without a valid token, the 401 carries `WWW-Authenticate: Bearer resource_metadata="…"` (`McpChallengeFilter`). That pointer is how claude.ai and Claude Code discover the discovery documents, register themselves (`POST /oauth/register`) and start step 1.
+
+#### Tables
+
+```mermaid
+erDiagram
+    oauth_clients {
+        VARCHAR(64)       client_id        PK "scisketch-extension (built in) or scic_… (self-registered)"
+        VARCHAR(100)      client_name      "NOT NULL — shown on the consent screen"
+        VARCHAR(2500)     redirect_uris    "NOT NULL — space-separated, exact match (loopback hosts match on any port)"
+        VARCHAR(10)       registration     "NOT NULL — STATIC | DYNAMIC"
+        VARCHAR(1000)     max_scopes       "NOT NULL — ceiling on what this app may ever be granted"
+        DATETIME          created_at       "NOT NULL"
+        DATETIME          last_used_at     "set when a user approves; never-approved DYNAMIC clients are purged after 7 days"
+    }
+
+    oauth_auth_codes {
+        VARCHAR(64)       code_hash        PK "SHA-256 of the code — the code itself is never stored"
+        VARCHAR(64)       client_id        FK "→ oauth_clients.client_id, ON DELETE CASCADE"
+        VARCHAR(36)       user_id          FK "→ users.id"
+        VARCHAR(36)       org_id           FK "→ organizations.id — the workspace the user picked"
+        VARCHAR(1000)     scopes           "NOT NULL — what the user actually approved"
+        VARCHAR(600)      redirect_uri     "NOT NULL — must match again at the token endpoint"
+        VARCHAR(128)      code_challenge   "NOT NULL — PKCE (S256)"
+        VARCHAR(300)      resource         "the /mcp URL the app asked for, if it said"
+        DATETIME          expires_at       "NOT NULL — 60 seconds after approval"
+        DATETIME          used_at          "set atomically on first use; a second use means the code leaked"
+        VARCHAR(36)       issued_token_id  "the api_tokens row made from this code, so a replay can revoke it"
+    }
+
+    api_tokens {
+        VARCHAR(10)       kind                "NOT NULL, default PAT — PAT | OAUTH (new in V15)"
+        VARCHAR(64)       client_id           FK "→ oauth_clients.client_id, ON DELETE SET NULL — OAUTH only"
+        VARCHAR(64)       refresh_hash        "SHA-256 of the current refresh token, unique when set"
+        VARCHAR(64)       prev_refresh_hash   "the refresh token it replaced — reuse of it means theft"
+        DATETIME          refresh_expires_at  "30 days from the last refresh, capped 90 days after creation"
+        DATETIME          refresh_rotated_at  "when the refresh token was last swapped"
+    }
+
+    oauth_clients ||--o{ oauth_auth_codes : "receives many"
+    oauth_clients ||--o{ api_tokens       : "owns many grants"
+    users         ||--o{ oauth_auth_codes : "approves many"
+    organizations ||--o{ oauth_auth_codes : "workspace of"
+```
+
+`api_tokens` is shown with only the columns V15 added; its existing columns (`id`, `user_id`, `org_id`, `name`, `token_hash`, `token_prefix`, `scopes`, `created_at`, `expires_at`, `last_used_at`, `last_used_ip`, `revoked_at`) are unchanged. For an `OAUTH` row, `name` is the app's name and `expires_at` is the access token's expiry.
+
+#### Endpoints
+
+| Endpoint | Who calls it | Notes |
+|---|---|---|
+| `GET /.well-known/oauth-protected-resource[/**]`, `GET /.well-known/oauth-authorization-server[/**]` | apps (public) | Discovery documents (RFC 9728, RFC 8414). |
+| `POST /oauth/register` | apps (public) | Dynamic client registration (RFC 7591): public clients only, `https` or loopback `http` redirect URIs, 20 per hour per address. |
+| `GET /oauth/v1/authorize-info`, `POST /oauth/v1/authorize` | the consent page | Need the logged-in session cookie **and** the `X-Requested-With` header. API tokens are blocked from `/oauth/`. |
+| `POST /oauth/token` | apps (public) | `authorization_code` and `refresh_token` grants. Errors use the RFC 6749 codes (`invalid_grant`, `invalid_client`, …). |
+| `POST /oauth/revoke` | apps (public) | RFC 7009; unknown tokens are accepted silently. |
+| `GET /accounts/v1/tokens` | Account settings | Now returns `{tokens, apps}`; disconnecting an app uses the existing `DELETE /accounts/v1/tokens/{id}`. |
+
+#### Rules the code enforces
+
+- **PKCE `S256` is mandatory**; `plain` is refused. The verifier is checked in constant time (`Pkce`).
+- **Codes are single-use and live 60 seconds.** A replayed code is refused and revokes the token it produced.
+- **Redirect URIs match exactly** (`OAuthRedirects`). The server never redirects to an unregistered address: errors found before the app and address are verified are shown on the consent page, not redirected.
+- **Refresh tokens rotate on every use.** Reusing a replaced one more than 10 seconds after the swap revokes the whole grant; within 10 seconds it is only refused (the lost-response case).
+- **Delete scopes can never be granted through OAuth** (`OAuthService.GRANTABLE_SCOPES`), and the user can untick any permission on the consent screen.
+- **A grant is pinned to one workspace.** Leaving the workspace or changing the password kills it (the existing `ownerStillInOrg` and `revokeAllForUser`).
+- **`/oauth/` is on the token hard-deny list**, so an app can never approve another app. The cookie-CSRF filter exempts only `/oauth/token`, `/oauth/register` and `/oauth/revoke`.
+- **Cleanup** (`OAuthCleanupService`, hourly): expired codes, grants dead for 30 days, and self-registered clients nobody approved within 7 days.
+
+#### Configuration
+
+| Setting (env) | Default | Meaning |
+|---|---|---|
+| `oauth.issuer` (`OAUTH_ISSUER`) | `http://localhost:8080` | Public base of the API as apps reach it. The MCP URL is `{issuer}/mcp` and an app's `resource` must equal it. In production this is the web origin. |
+| `oauth.authorization-url` (`OAUTH_AUTHORIZATION_URL`) | `http://localhost:3000/oauth/authorize` | The consent page. |
+| `oauth.extension-redirect-uris` (`OAUTH_EXTENSION_REDIRECT_URIS`) | empty | Redirect address(es) of the built-in `scisketch-extension` client, e.g. `https://<extension-id>.chromiumapp.org/cb`. Empty means the extension cannot sign in. |
+| `oauth.extension-scopes` (`OAUTH_EXTENSION_SCOPES`) | `profile:read` | Ceiling for the extension's permissions. |
+| `oauth.access-token-minutes` / `refresh-token-days` / `refresh-max-days` / `code-seconds` | 60 / 30 / 90 / 60 | Lifetimes. |
+| `oauth.register-per-hour` | 20 | Registrations per client address per hour. |
+
+#### Code and tests
+
+| Part | Files |
+|---|---|
+| Entities and repositories | `OAuthClient`, `OAuthAuthCode`, the new fields on `ApiToken`, `OAuthClientRepository`, `OAuthAuthCodeRepository`, `ApiTokenRepository` |
+| Logic | `service/OAuthService`, `service/OAuthCleanupService` |
+| Endpoints | `controller/oauth/` (`OAuthController`, `OAuthConsentController`, `OAuthMetadataController`), `filter/McpChallengeFilter` |
+| Helpers | `security/oauth/` (`Pkce`, `OAuthRedirects`, `OAuthRateLimiter`, `OAuthProperties`, `OAuthException`, `OAuthBootstrap`) |
+| Tests | `OAuthWebTest` (23 tests through the real filter chain against a real Postgres; run with `./mvnw test -Dtest=OAuthWebTest`) |
+
 ---
 
 ### Cross-domain relationships
@@ -698,6 +818,7 @@ Relationships that span two of the diagrams above (both endpoints already shown 
 | `folders` | `sketches` | Contains many (optional — a sketch may live outside any folder) |
 | `sketches` | `sketch_shares`, `export_jobs`, `published_sketches`, `cloud_export_targets` | Has many |
 | `users` | `cloud_storage_connections`, `cloud_export_targets` | Connects/has many (Cloud Export Destinations §10) |
+| `oauth_clients` | `oauth_auth_codes`, `api_tokens` | Has many (OAuth §11) — an approved app is an `api_tokens` row of kind `OAUTH` |
 | `files` | `users` (avatar), `sketch_file_refs`, `sketch_render_assets`, `sketches`, `datasets`, `sub_datasets`, `graphs`, `protein_recent`, `published_sketches`, `export_jobs`, `icons` | Backing object storage, via `fileId` |
 
 ### Enums
