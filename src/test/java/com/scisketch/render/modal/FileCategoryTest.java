@@ -12,7 +12,7 @@ class FileCategoryTest {
     @Test
     void userContentCountsTowardUsageInTheStoragePageOrder() {
         assertEquals(List.of(FileCategory.SKETCH, FileCategory.DATASET, FileCategory.GRAPH,
-                FileCategory.PROTEIN, FileCategory.UPLOAD, FileCategory.REVISION), FileCategory.countedTowardUsage());
+                FileCategory.PROTEIN, FileCategory.UPLOAD, FileCategory.REVISION, FileCategory.NOTE_FILE), FileCategory.countedTowardUsage());
     }
 
     @Test

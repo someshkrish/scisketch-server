@@ -119,6 +119,53 @@ public class PlatformRenderClient {
         }
     }
 
+    /** What the platform read out of a PDF: page count, plain text (capped), whether more existed than was returned, and the PDF's own title if it has one. */
+    public record PdfText(int pages, String text, boolean truncated, String title) {
+    }
+
+    /** The platform refused this PDF (not a PDF, damaged, password-protected, too large). {@code getMessage()} is safe to show the user. */
+    public static class PdfRejected extends RuntimeException {
+        public PdfRejected(String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * The plain text of a PDF (platform {@code POST /internal/pdf/text}). PDFs are parsed on the platform, not in this API, because they come from
+     * outside. Throws {@link PdfRejected} when the file itself is the problem and a 502 {@link ResponseStatusException} when the platform is.
+     */
+    public PdfText extractPdfText(byte[] pdf) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_PDF);
+        headers.setAccept(java.util.List.of(MediaType.APPLICATION_JSON));
+        headers.set("x-internal-service-token", tokenService.issue(springServiceSecret, "scisketch-server"));
+        try {
+            ResponseEntity<com.fasterxml.jackson.databind.JsonNode> response = restTemplate.postForEntity(platformUrl + "/internal/pdf/text",
+                    new HttpEntity<>(pdf, headers), com.fasterxml.jackson.databind.JsonNode.class);
+            com.fasterxml.jackson.databind.JsonNode b = response.getBody();
+            if (b == null) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "The document service returned nothing");
+            return new PdfText(b.path("pages").asInt(0), b.path("text").asText(""), b.path("truncated").asBoolean(false), b.path("title").asText(""));
+        } catch (HttpStatusCodeException e) {
+            LOGGER.warning("Platform /internal/pdf/text responded " + e.getStatusCode());
+            if (e.getStatusCode().value() == 422) {
+                String detail = "That PDF could not be read.";
+                try {
+                    String raw = e.getResponseBodyAsString();
+                    com.fasterxml.jackson.databind.JsonNode j = new com.fasterxml.jackson.databind.ObjectMapper().readTree(raw);
+                    if (j.path("detail").isTextual()) detail = j.path("detail").asText();
+                } catch (Exception ignored) {
+                    // keep the generic message
+                }
+                throw new PdfRejected(detail);
+            }
+            if (e.getStatusCode().value() == 413) throw new PdfRejected("That PDF is too large.");
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "The document service failed. Please try again.");
+        } catch (RestClientException e) {
+            LOGGER.severe("Platform /internal/pdf/text unreachable: " + e.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "The document service is unavailable. Please try again.");
+        }
+    }
+
     /** A drawn structure: the PNG and the summary the renderer read from it (atom count, chain count, chain ids). */
     public record ProteinImage(byte[] png, Map<String, Object> info) {
     }

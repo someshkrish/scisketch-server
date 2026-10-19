@@ -22,7 +22,12 @@ public enum ApiScope {
     GRAPH_READ("graph:read", "graph", false),
     GRAPH_WRITE("graph:write", "graph", false),
     GRAPH_DELETE("graph:delete", "graph", true),
-    EXPORT_CREATE("export:create", "export", false);
+    EXPORT_CREATE("export:create", "export", false),
+    /** Append-only: create notes and list notebook names. Cannot read, edit or delete a note. The browser extension holds only this. */
+    NOTES_CAPTURE("notes:capture", "notes", false),
+    NOTES_READ("notes:read", "notes", false),
+    NOTES_WRITE("notes:write", "notes", false),
+    NOTES_DELETE("notes:delete", "notes", true);
 
     private final String value;
     private final String group;
@@ -61,6 +66,10 @@ public enum ApiScope {
         if (required.endsWith(":read")) {
             String resource = required.substring(0, required.length() - ":read".length());
             return granted.contains(resource + ":write");
+        }
+        // Whoever may write notes may also add one. The reverse never holds: capture cannot read, edit or delete.
+        if (NOTES_CAPTURE.value.equals(required)) {
+            return granted.contains(NOTES_WRITE.value);
         }
         return false;
     }

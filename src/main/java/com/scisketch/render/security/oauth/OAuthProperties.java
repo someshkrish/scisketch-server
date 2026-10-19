@@ -32,7 +32,7 @@ public class OAuthProperties {
             @Value("${oauth.max-dynamic-clients:10000}") int maxDynamicClients,
             @Value("${oauth.register-per-hour:20}") int registerPerHour,
             @Value("${oauth.extension-redirect-uris:}") String extensionRedirectUris,
-            @Value("${oauth.extension-scopes:profile:read}") String extensionScopes) {
+            @Value("${oauth.extension-scopes:profile:read notes:capture}") String extensionScopes) {
         this.issuer = stripTrailingSlash(issuer);
         this.authorizationUrl = authorizationUrl;
         this.accessTokenMinutes = accessTokenMinutes;

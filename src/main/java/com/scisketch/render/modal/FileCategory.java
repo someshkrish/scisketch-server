@@ -19,6 +19,9 @@ public enum FileCategory {
     // A user-saved snapshot of a sketch (sketch_revisions). The user's own content, so it counts toward
     // storage and has its own row on the Storage page. Only ever served by the revision endpoints.
     REVISION(true),
+    // A file attached to a note (today: the PDF of a PDF note). The user's own content, so it counts toward storage;
+    // only its owner can read it, and it is deleted together with its note.
+    NOTE_FILE(true),
     EXPORT(false),
     // Platform/account overhead, not user creative content -- icons, avatars and anything
     // similar in future. Never counts toward an org's storage usage.

@@ -6,10 +6,10 @@ Spring Boot backend for SciSketch — a scientific illustration and protein visu
 
 ## Database ER Diagram
 
-> **Tables** (48): `users`, `password_credentials`, `user_identities`, `revoked_tokens`, `user_session_state`, `user_preferences`, `organizations`, `org_memberships`, `org_staff`, `org_invite_codes`, `org_join_requests`, `notifications`, `files`, `folders`, `folder_shares`, `sketch_shares`, `resource_share_links`, `sketches`, `sketch_meta`, `sketch_file_refs`, `sketch_revisions`, `sketch_revision_base`, `sketch_render_assets`, `published_sketches`, `published_sketch_meta`, `published_sketch_metrics`, `user_published_sketches_mapping`, `datasets`, `sub_datasets`, `sheet_column_types`, `graphs`, `graph_configs`, `graph_filters`, `graph_style_overrides`, `analyses`, `protein_recent`, `icons`, `icon_categories`, `icon_subcategories`, `icon_tags`, `icon_parts`, `export_jobs`, `cloud_storage_connections`, `cloud_export_targets`, `api_tokens`, `api_token_audit`, `oauth_clients`, `oauth_auth_codes`
+> **Tables** (52): `users`, `password_credentials`, `user_identities`, `revoked_tokens`, `user_session_state`, `user_preferences`, `organizations`, `org_memberships`, `org_staff`, `org_invite_codes`, `org_join_requests`, `notifications`, `files`, `folders`, `folder_shares`, `sketch_shares`, `resource_share_links`, `sketches`, `sketch_meta`, `sketch_file_refs`, `sketch_revisions`, `sketch_revision_base`, `sketch_render_assets`, `published_sketches`, `published_sketch_meta`, `published_sketch_metrics`, `user_published_sketches_mapping`, `datasets`, `sub_datasets`, `sheet_column_types`, `graphs`, `graph_configs`, `graph_filters`, `graph_style_overrides`, `analyses`, `protein_recent`, `icons`, `icon_categories`, `icon_subcategories`, `icon_tags`, `icon_parts`, `export_jobs`, `cloud_storage_connections`, `cloud_export_targets`, `api_tokens`, `api_token_audit`, `oauth_clients`, `oauth_auth_codes`, `note_notebooks`, `notes`, `notebook_notes`, `sketch_note_refs`
 > **Enums** (stored as strings via `@Enumerated(EnumType.STRING)`): `AuthProvider`, `ProcessingStatus`, `SourceType`, `SharePermission`, `MembershipRole`, `MembershipStatus`, `JoinRequestStatus`, `NotificationType`, `FileCategory`, `CloudProvider`
 >
-> Flyway owns schema creation/changes in **both** dev and prod (`src/main/resources/db/migration/`, `V1`–`V12`: `V1`–`V10` one file per domain below, `V11` adds `sketch_file_refs` and `sketch_render_assets`, `V12` adds lookup indexes for the file-access rules, `V15` adds the OAuth tables (§11) — no live environment existed yet when this was set up, so the schema was written clean from the start rather than as incremental patches). Hibernate is `ddl-auto=validate`-only everywhere, never `create`/`update`. Dev's `app.db-init-mode` only controls whether/how Flyway runs on a given local startup — `cold` drops the schema and replays every migration from scratch, `warm` (the default) skips Flyway entirely and just boots against whatever schema is already there; see `JpaConfig`. See "Adding a schema change" below for how a new table or column ships incrementally from here on. The diagram below reflects the actual current schema, grouped by domain to stay readable; cross-domain relationships are called out under each group and in "Cross-domain relationships" at the end.
+> Flyway owns schema creation/changes in **both** dev and prod (`src/main/resources/db/migration/`, `V1`–`V12`: `V1`–`V10` one file per domain below, `V11` adds `sketch_file_refs` and `sketch_render_assets`, `V12` adds lookup indexes for the file-access rules, `V15` adds the OAuth tables (§11), `V16` the Notes tables (§12) — no live environment existed yet when this was set up, so the schema was written clean from the start rather than as incremental patches). Hibernate is `ddl-auto=validate`-only everywhere, never `create`/`update`. Dev's `app.db-init-mode` only controls whether/how Flyway runs on a given local startup — `cold` drops the schema and replays every migration from scratch, `warm` (the default) skips Flyway entirely and just boots against whatever schema is already there; see `JpaConfig`. See "Adding a schema change" below for how a new table or column ships incrementally from here on. The diagram below reflects the actual current schema, grouped by domain to stay readable; cross-domain relationships are called out under each group and in "Cross-domain relationships" at the end.
 
 ### Adding a schema change
 
@@ -801,6 +801,72 @@ erDiagram
 | Helpers | `security/oauth/` (`Pkce`, `OAuthRedirects`, `OAuthRateLimiter`, `OAuthProperties`, `OAuthException`, `OAuthBootstrap`) |
 | Tests | `OAuthWebTest` (23 tests through the real filter chain against a real Postgres; run with `./mvnw test -Dtest=OAuthWebTest`) |
 
+### 12. Notes
+
+What a researcher collects while reading (selections, links, papers, AI answers, their own text) and groups into **notebooks**, so an assistant can build a cited figure from one. Private to the saver; added in `V16__notes.sql`. Design: [`docs/notes-feature/NOTES_DESIGN.md`](../docs/notes-feature/NOTES_DESIGN.md); reference: root `DOCUMENTATION.md` §16.
+
+```mermaid
+erDiagram
+    note_notebooks {
+        VARCHAR(36)   id            PK "UUID"
+        VARCHAR(36)   user_id       FK "→ users.id, NOT NULL, ON DELETE CASCADE"
+        VARCHAR(36)   org_id        FK "→ organizations.id, nullable — workspace it was made in"
+        VARCHAR(100)  name          "NOT NULL — unique per user, case-insensitive"
+        VARCHAR(500)  description
+        VARCHAR(9)    color
+        BOOLEAN       archived      "NOT NULL, default false"
+        BIGINT        version       "optimistic lock; shown to agents as the notebook's etag"
+    }
+
+    notes {
+        VARCHAR(36)   id                PK "UUID"
+        VARCHAR(36)   user_id           FK "→ users.id, NOT NULL, ON DELETE CASCADE"
+        VARCHAR(12)   kind              "NOT NULL — TEXT LINK ARTICLE IMAGE FILE TABLE AI_ANSWER PAPER PROTEIN OWN (DB CHECK)"
+        VARCHAR(300)  title
+        TEXT          body_md           "cleaned markdown, never HTML, at most 200,000 characters"
+        VARCHAR(400)  excerpt           "first ~300 characters, for digests"
+        VARCHAR(1000) summary           "written by the user's own agent, never by SciSketch"
+        VARCHAR(300)  why_saved
+        VARCHAR(2000) source_url        "canonical: tracking parameters, fragment and credentials removed"
+        VARCHAR(255)  source_domain
+        TEXT          source_meta       "JSON, whitelisted keys only (doi, authors, journal, year, pageTitle, ...)"
+        VARCHAR(36)   file_id           FK "→ files.id ON DELETE SET NULL — a NOTE_FILE (the PDF of a FILE note, deleted with the note) or an UPLOAD of the user: a picture added through POST /notes/v1/capture/image (chosen, dropped or pasted in the web app or the extension) or one they already had"
+        VARCHAR(16)   captured_via      "NOT NULL — WEB_APP EXTENSION EXT_AI_BUTTON MCP IMPORT (DB CHECK)"
+        BOOLEAN       verbatim          "NOT NULL, default true; false when an agent re-typed it or it was edited"
+        VARCHAR(64)   client_capture_id "idempotency key; unique per user when set"
+        VARCHAR(64)   content_hash      "NOT NULL — unique per user: saving the same content again returns the existing note"
+        BOOLEAN       pinned
+        VARCHAR(600)  tags              "lower-case, comma separated"
+        TSVECTOR      tsv               "GENERATED from title, body and why_saved; GIN indexed; not mapped by JPA"
+    }
+
+    notebook_notes {
+        VARCHAR(36)   notebook_id  PK "→ note_notebooks.id, ON DELETE CASCADE"
+        VARCHAR(36)   note_id      PK "→ notes.id, ON DELETE CASCADE"
+        INTEGER       position
+    }
+
+    sketch_note_refs {
+        VARCHAR(36)   id          PK "UUID"
+        VARCHAR(36)   sketch_id   FK "→ sketches.id, NOT NULL, ON DELETE CASCADE"
+        VARCHAR(36)   note_id     FK "→ notes.id, ON DELETE SET NULL — the citation survives the note"
+        VARCHAR(100)  slide_id
+        TEXT          citation    "frozen snapshot: title, pageTitle, url, authors, year, doi — never the note text"
+        VARCHAR(36)   created_by  FK "→ users.id"
+    }
+
+    users          ||--o{ note_notebooks    : "owns"
+    users          ||--o{ notes             : "owns"
+    note_notebooks ||--o{ notebook_notes    : "groups"
+    notes          ||--o{ notebook_notes    : "sits in several notebooks"
+    sketches       ||--o{ sketch_note_refs  : "cites"
+    notes          ||--o{ sketch_note_refs  : "fed"
+```
+
+**Rules the code enforces** (`NoteService`, one place for REST and MCP): everything is scoped to the owner (another user's note or notebook is a 404); text is cleaned on the way in (control, zero-width and bidirectional-override characters removed; only `http(s)` links, tracking parameters and credentials dropped); capture is idempotent (`client_capture_id`) and de-duplicated (`content_hash`); caps of 5,000 notes and 200 notebooks per user; an `IMAGE` note must point at an image the caller already owns.
+
+**Permissions** (`ApiScope`): `notes:capture` is append-only (add a note, list notebook *names*; the browser extension holds only this), `notes:read`, `notes:write` (includes read and capture), `notes:delete` (separate, never in a preset). REST: `/notes/v1/*` (`NoteController`); MCP: `NotesMcpTools`, `NotesGuideMcpTools`. Tests: `NoteWebTest` (22), plus `McpEndpointWebTest.notesToolsRunCleanlyOnMinimalInput`.
+
 ---
 
 ### Cross-domain relationships
@@ -819,6 +885,8 @@ Relationships that span two of the diagrams above (both endpoints already shown 
 | `sketches` | `sketch_shares`, `export_jobs`, `published_sketches`, `cloud_export_targets` | Has many |
 | `users` | `cloud_storage_connections`, `cloud_export_targets` | Connects/has many (Cloud Export Destinations §10) |
 | `oauth_clients` | `oauth_auth_codes`, `api_tokens` | Has many (OAuth §11) — an approved app is an `api_tokens` row of kind `OAUTH` |
+| `note_notebooks` | `notebook_notes`, `notes` | Groups notes; a note can sit in several notebooks (Notes §12) |
+| `notes` | `files`, `sketch_note_refs` | An image note points at an uploaded file; a sketch cites notes through frozen citations |
 | `files` | `users` (avatar), `sketch_file_refs`, `sketch_render_assets`, `sketches`, `datasets`, `sub_datasets`, `graphs`, `protein_recent`, `published_sketches`, `export_jobs`, `icons` | Backing object storage, via `fileId` |
 
 ### Enums

@@ -2248,14 +2248,14 @@ class McpEndpointWebTest {
     @Test
     void everyDeleteToolNeedsADeleteScopeAndAConfirmName() {
         List<McpTool> deleters = registry.all().stream().filter(t -> t.name().startsWith("delete_")).toList();
-        assertThat(deleters.stream().map(McpTool::name)).containsExactlyInAnyOrder("delete_sketch", "delete_folder", "delete_dataset", "delete_graph", "delete_protein", "delete_revision");
+        assertThat(deleters.stream().map(McpTool::name)).containsExactlyInAnyOrder("delete_sketch", "delete_folder", "delete_dataset", "delete_graph", "delete_protein", "delete_revision", "delete_note", "delete_notebook");
         for (McpTool t : deleters) {
             assertThat(t.scope()).as(t.name()).endsWith(":delete");
             assertThat(t.destructive()).as(t.name()).isTrue();
             assertThat(t.args().stream().anyMatch(a -> a.name().equals("confirmName") && a.required())).as(t.name() + " must require confirmName").isTrue();
         }
         // and nothing else may carry a delete scope
-        registry.all().stream().filter(t -> t.scope().endsWith(":delete")).forEach(t -> assertThat(t.name()).isIn("delete_sketch", "delete_folder", "delete_dataset", "delete_graph", "delete_protein", "delete_revision", "remove_nodes", "remove_poster_node", "remove_slide"));
+        registry.all().stream().filter(t -> t.scope().endsWith(":delete")).forEach(t -> assertThat(t.name()).isIn("delete_sketch", "delete_folder", "delete_dataset", "delete_graph", "delete_protein", "delete_revision", "delete_note", "delete_notebook", "remove_nodes", "remove_poster_node", "remove_slide"));
     }
 
     @Test
@@ -2286,6 +2286,24 @@ class McpEndpointWebTest {
             JsonNode r = callTool(secret, tool.name(), args.toString());
             assertThat(text(r)).as(tool.name()).doesNotContain("internal error").doesNotContain("Unexpected");
         }
+    }
+
+    /** Same check as above, only for the notes tools: the one above stops at the first tool that fails, which may come before them. */
+    @Test
+    void notesToolsRunCleanlyOnMinimalInput() throws Exception {
+        String secret = createToken("[\"" + String.join("\",\"", ApiScope.allValues()) + "\"]");
+        int checked = 0;
+        for (McpTool tool : registry.all()) {
+            if (!(tool.name().contains("note") || tool.name().equals("link_sources"))) continue;
+            ObjectNode args = JSON.createObjectNode();
+            for (ToolArg arg : tool.args()) {
+                if (arg.required()) args.set(arg.name(), JSON.valueToTree(arg.sampleJson()));
+            }
+            JsonNode r = callTool(secret, tool.name(), args.toString());
+            assertThat(text(r)).as(tool.name()).doesNotContain("internal error").doesNotContain("Unexpected");
+            checked++;
+        }
+        assertThat(checked).as("the notes tools were found and exercised").isGreaterThanOrEqualTo(11);
     }
 
     /** A guide that names a tool that does not exist would send the model to call it; every `snake_case` name in it must be a real tool. */
