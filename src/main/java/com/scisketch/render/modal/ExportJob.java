@@ -50,7 +50,9 @@ public class ExportJob {
     @Column(name = "content_type", length = 100)
     private String contentType;
 
-    @Column(length = 2000)
+    private static final int ERROR_MESSAGE_MAX = 2000;
+
+    @Column(length = ERROR_MESSAGE_MAX)
     private String errorMessage;
 
     // Deliberately nullable to Hibernate: dev's ddl-auto=update cannot add a NOT NULL column to a
@@ -131,7 +133,10 @@ public class ExportJob {
     public void setFileUrl(String fileUrl) { this.fileUrl = fileUrl; }
 
     public String getErrorMessage() { return errorMessage; }
-    public void setErrorMessage(String errorMessage) { this.errorMessage = errorMessage; }
+    // The column is varchar(2000); an upstream error page (e.g. a proxy's HTML 502) can be far longer, and a failed save would leave the job stuck.
+    public void setErrorMessage(String errorMessage) {
+        this.errorMessage = errorMessage != null && errorMessage.length() > ERROR_MESSAGE_MAX ? errorMessage.substring(0, ERROR_MESSAGE_MAX) : errorMessage;
+    }
 
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }

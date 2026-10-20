@@ -228,13 +228,23 @@ public class ExportService {
             }
 
         } catch (Exception e) {
-            LOGGER.severe("Failed to submit export job " + job.getId() + ": " + e.getMessage());
+            String reason = startFailureReason(e);
+            LOGGER.severe("Failed to submit export job " + job.getId() + ": " + reason);
             job.setStatus("FAILED");
-            job.setErrorMessage("Failed to start export: " + e.getMessage());
+            job.setErrorMessage("Failed to start export: " + reason);
             exportJobRepository.save(job);
         }
 
         return job;
+    }
+
+    /** A short, safe reason: never the upstream response body (a proxy's 502 page is tens of KB of HTML and inlined fonts). */
+    private static String startFailureReason(Exception e) {
+        if (e instanceof org.springframework.web.client.RestClientResponseException r) {
+            return "the render service answered HTTP " + r.getStatusCode().value();
+        }
+        String m = e.getMessage();
+        return m == null ? e.getClass().getSimpleName() : (m.length() > 300 ? m.substring(0, 300) + "..." : m);
     }
 
     /**
