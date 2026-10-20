@@ -36,6 +36,10 @@ services:
       # and every render, lint and thumbnail call fails.
       - key: EXPORT_MICROSERVICE_URL
         value: https://scisketch-platform.onrender.com
+      # Optional: set only when slide/poster exports run on a separate export-only host. EXPORT_MICROSERVICE_URL then points at that host
+      # and PLATFORM_URL stays on the full platform above (renders, lint, thumbnails, protein images, PDF text). Unset = EXPORT_MICROSERVICE_URL for both.
+      # - key: PLATFORM_URL
+      #   value: https://scisketch-platform.onrender.com
       - key: SPRING_SERVICE_SECRET
         sync: false
       - key: PLATFORM_SERVICE_SECRET

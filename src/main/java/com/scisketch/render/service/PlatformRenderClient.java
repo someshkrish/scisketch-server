@@ -35,7 +35,8 @@ public class PlatformRenderClient {
     private final RestTemplate restTemplate;
     private final ServiceIdentityTokenService tokenService;
 
-    @Value("${export.microservice.url:http://scisketch-platform:8100}")
+    /** The full platform (renders, measures, protein images, PDF text). Falls back to the export URL so a single-platform setup needs only that one. */
+    @Value("${platform.url:${export.microservice.url:http://scisketch-platform:8100}}")
     private String platformUrl;
 
     @Value("${platform.spring-service.secret}")

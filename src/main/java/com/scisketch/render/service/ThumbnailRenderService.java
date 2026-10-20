@@ -22,7 +22,8 @@ public class ThumbnailRenderService {
     private final RestTemplate restTemplate;
     private final ServiceIdentityTokenService tokenService;
 
-    @Value("${export.microservice.url:http://scisketch-node-microservice:4000}")
+    /** Thumbnails follow the full platform, not an export-only host: they are frequent, and a small host billed by uptime should only serve exports. */
+    @Value("${platform.url:${export.microservice.url:http://scisketch-node-microservice:4000}}")
     private String nodeMicroserviceUrl;
 
     @Value("${platform.spring-service.secret}")
