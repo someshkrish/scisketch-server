@@ -130,7 +130,7 @@ public class ExportService {
                 Map<String, Object> payload = new HashMap<>();
                 payload.put("jobId", job.getId());
                 payload.put("sketchId", sketch.getId());
-                payload.put("sceneGraph", sceneGraph);
+                payload.put("sceneGraph", com.scisketch.render.export.konva.LeanPayload.of(sceneGraph, slideIds));
                 payload.put("format", format);
                 payload.put("slideIds", slideIds);
                 
