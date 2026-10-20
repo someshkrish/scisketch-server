@@ -47,7 +47,7 @@ public class ThumbnailRenderService {
             Map<String, Object> payload = new HashMap<>();
             payload.put("sketchId", sketchId);
             payload.put("userId", userId);
-            payload.put("sceneGraph", com.scisketch.render.export.konva.LeanPayload.of(sceneGraph, null));
+            payload.put("sceneGraph", sceneGraph);
             payload.put("callbackUrl", serverUrl + "/internal/callbacks/thumbnail");
             if (customKey != null && !customKey.isBlank()) {
                 payload.put("customKey", customKey);

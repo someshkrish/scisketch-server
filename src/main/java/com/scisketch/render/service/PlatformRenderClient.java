@@ -49,20 +49,10 @@ public class PlatformRenderClient {
     /** One slide of {@code sceneGraph} as a PNG; {@code dpi} 96 = the slide's native pixel size (fractional values allowed). */
     public byte[] renderSlide(Map<String, Object> sceneGraph, String slideId, double dpi) {
         Map<String, Object> body = new HashMap<>();
-        body.put("sceneGraph", lean(sceneGraph, slideId));
+        body.put("sceneGraph", sceneGraph);
         body.put("slideId", slideId);
         body.put("dpi", dpi);
         return post("/internal/slides/render", body);
-    }
-
-    /** The slide translated for the platform's lean renderer; content it cannot reproduce is refused (422), there is no other renderer. */
-    private static com.fasterxml.jackson.databind.JsonNode lean(Map<String, Object> sceneGraph, String slideId) {
-        try {
-            return com.scisketch.render.export.konva.LeanPayload.of(sceneGraph, slideId == null ? null : java.util.List.of(slideId));
-        } catch (com.scisketch.render.export.konva.KonvaTranslator.UnsupportedForExportException e) {
-            LOGGER.warning("Slide " + slideId + " cannot be translated for rendering: " + e.getMessage());
-            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, e.getMessage());
-        }
     }
 
     /** One chart re-drawn from its data as a PNG at {@code dpi}. */
@@ -108,7 +98,7 @@ public class PlatformRenderClient {
      */
     public com.fasterxml.jackson.databind.JsonNode measureSlide(Map<String, Object> sceneGraph, String slideId) {
         Map<String, Object> body = new HashMap<>();
-        body.put("sceneGraph", lean(sceneGraph, slideId));
+        body.put("sceneGraph", sceneGraph);
         body.put("slideId", slideId);
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
