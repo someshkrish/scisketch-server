@@ -1032,6 +1032,7 @@
   "sketch.brushPanel.unpin": "Unpin",
   "sketch.brushPanel.useBrush": "Use brush",
   "sketch.clipboard.symbolMissing": "Not pasted \u2014 this sketch doesn't have the copied symbol ({{count}})",
+  "sketch.delete.containsLocked": "This group contains a locked item \u2014 unlock it to delete the group",
   "sketch.iconsPanel.noItemsFound": "No items found",
   "sketch.iconsPanel.partOf": "Part of \"{{name}}\"",
   "sketch.iconsPanel.removeFromFavorites": "Remove from favorites",
