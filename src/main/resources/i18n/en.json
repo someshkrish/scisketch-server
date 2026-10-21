@@ -1051,6 +1051,7 @@
   "sketch.loading.illustration": "Loading illustration\u2026",
   "sketch.loading.poster": "Loading poster\u2026",
   "sketch.symbol.editMasterToChange": "This is part of a symbol \u2014 use Edit master to change it",
+  "sketch.symbol.undoInEditMaster": "Leave Edit master to undo \u2014 the whole edit becomes one step",
   "sketch.topBar.redo": "Redo",
   "sketch.topBar.syncFailed": "Sync failed",
   "sketch.topBar.synced": "Synced",
