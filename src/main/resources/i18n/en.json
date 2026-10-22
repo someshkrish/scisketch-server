@@ -1087,6 +1087,7 @@
   "sketch.sync.notSavedSignIn": "Not saved, sign in",
   "sketch.sync.restore": "Restore",
   "sketch.sync.restoreMessage": "Some changes to this sketch were never saved because your session expired. Restore them?",
+  "sketch.sync.restoreMessageUnload": "Some changes to this sketch were not saved before you left. Restore them?",
   "sketch.sync.restoreTitle": "Restore unsaved changes?",
   "sketch.sync.retrySave": "Retry save",
   "sketch.sync.signIn": "Sign in",
