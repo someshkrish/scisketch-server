@@ -200,7 +200,8 @@ public class PublishController {
                     card.put("author", Map.of(
                             "name", creator.getDisplayName() != null ? creator.getDisplayName() : "Anonymous",
                             "avatar", creator.getProfileImageUrl() != null ? creator.getProfileImageUrl() : "/vite.svg",
-                            "verified", true
+                            // No verification process exists yet; see CreatorController.
+                            "verified", false
                     ));
                 } else {
                     card.put("author", Map.of(
@@ -534,7 +535,8 @@ public class PublishController {
                 map.put("author", Map.of(
                         "name", creator.getDisplayName() != null ? creator.getDisplayName() : "Anonymous",
                         "avatar", creator.getProfileImageUrl() != null ? creator.getProfileImageUrl() : "/vite.svg",
-                        "verified", true
+                        // No verification process exists yet; see CreatorController.
+                        "verified", false
                 ));
             } else {
                 map.put("author", Map.of(

@@ -119,8 +119,9 @@ public class CreatorController {
                 previews.add(toPreviewDTO(publications.get(i)));
             }
 
-            boolean verified = "Akiko Iwasaki".equals(user.getDisplayName()) 
-                    || "Amina Tucak-Smajić".equals(user.getDisplayName());
+            // No verification process exists yet, so nobody is shown as verified. This used to
+            // match two real academics by display name; a real rule is a product decision.
+            boolean verified = false;
 
             String titleStr;
             if (user.getTitle() != null && !user.getTitle().isEmpty()) {
@@ -135,7 +136,7 @@ public class CreatorController {
             return new CreatorDTO(
                     user.getId(),
                     user.getDisplayName() != null ? user.getDisplayName() : user.getEmail(),
-                    user.getProfileImageUrl() != null ? user.getProfileImageUrl() : "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=100&q=80",
+                    user.getProfileImageUrl() != null ? user.getProfileImageUrl() : "/vite.svg",
                     titleStr,
                     verified,
                     previews

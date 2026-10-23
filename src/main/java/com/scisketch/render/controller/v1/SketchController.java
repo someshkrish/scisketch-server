@@ -286,6 +286,11 @@ public class SketchController {
                 sketch.setName(name.trim());
             }
 
+            // The scene graph itself lives in the file store, so without this no Sketch field changes on a plain
+            // save, Hibernate sees nothing dirty and @PreUpdate never fires: updatedAt would stay at the last
+            // rename or thumbnail. The client's restore gate and the list sort both read it as "last saved".
+            sketch.setUpdatedAt(java.time.LocalDateTime.now());
+
             byte[] data = sceneGraphJson.getBytes(StandardCharsets.UTF_8);
             if (sketch.getFile() == null) {
                 sketch.setFile(fileService.upload(bucket, buildS3Key(userId, id), data, "application/json", user, FileCategory.SKETCH));
