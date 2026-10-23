@@ -23,12 +23,14 @@ import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.session.DisableEncodeUrlFilter;
 
 import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
 import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.proc.SecurityContext;
+import com.scisketch.render.filter.AllowlistCorsFilter;
 import com.scisketch.render.filter.ApiTokenAuthFilter;
 import com.scisketch.render.filter.CsrfHeaderFilter;
 import com.scisketch.render.filter.InternalAuthFilter;
@@ -56,6 +58,7 @@ public class SecurityConfig {
             SecurityFilter securityFilter,
             InternalAuthFilter internalAuthFilter,
             CsrfHeaderFilter csrfHeaderFilter,
+            AllowlistCorsFilter allowlistCorsFilter,
             ApiTokenAuthFilter apiTokenAuthFilter,
             GuestAccessResolver guestAccessResolver,
             TokenScopeResolver tokenScopeResolver) throws Exception {
@@ -92,7 +95,10 @@ public class SecurityConfig {
                 // Bearer API tokens (MCP server). Runs before SecurityFilter, which steps aside
                 // for any request this filter authenticated.
                 .addFilterBefore(apiTokenAuthFilter, SecurityFilter.class)
-                .addFilterAfter(csrfHeaderFilter, SecurityFilter.class);
+                .addFilterAfter(csrfHeaderFilter, SecurityFilter.class)
+                // First in the chain, so a pre-flight from an allow-listed cross-site client (cors.allowed-origins)
+                // is answered before any authentication filter can turn it into a 401. No-op when the list is empty.
+                .addFilterBefore(allowlistCorsFilter, DisableEncodeUrlFilter.class);
 
         return http.build();
     }
