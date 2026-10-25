@@ -10,6 +10,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -41,6 +42,13 @@ public interface ApiTokenRepository extends JpaRepository<ApiToken, String> {
     @Query("update ApiToken t set t.revokedAt = :now where t.user.id = :userId and t.clientId = :clientId "
             + "and t.org.id = :orgId and t.kind = 'OAUTH' and t.revokedAt is null")
     int revokeGrants(@Param("userId") String userId, @Param("clientId") String clientId,
+            @Param("orgId") String orgId, @Param("now") LocalDateTime now);
+
+    /** Same as {@link #revokeGrants} for several client ids at once (an app that re-registered itself). */
+    @Modifying
+    @Query("update ApiToken t set t.revokedAt = :now where t.user.id = :userId and t.clientId in :clientIds "
+            + "and t.org.id = :orgId and t.kind = 'OAUTH' and t.revokedAt is null")
+    int revokeGrantsForClients(@Param("userId") String userId, @Param("clientIds") Collection<String> clientIds,
             @Param("orgId") String orgId, @Param("now") LocalDateTime now);
 
     @Modifying

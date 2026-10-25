@@ -372,6 +372,48 @@ class OAuthWebTest {
     }
 
     @Test
+    void reconnectingAWebAppThatRegisteredAgainReplacesItsEarlierConnection() throws Exception {
+        String first = registerClaude();
+        JsonNode one = exchange(first, approve(first, CLAUDE_REDIRECT, "profile:read", List.of("profile:read")), CLAUDE_REDIRECT);
+        String second = registerClaude();           // claude.ai registers a fresh client on every reconnect
+        JsonNode two = exchange(second, approve(second, CLAUDE_REDIRECT, "profile:read", List.of("profile:read")), CLAUDE_REDIRECT);
+
+        assertThat(mcpStatus(one.get("access_token").asText())).isEqualTo(401);
+        assertThat(mcpStatus(two.get("access_token").asText())).isEqualTo(200);
+        JsonNode list = JSON.readTree(mvc.perform(get("/accounts/v1/tokens").cookie(asU1()))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        assertThat(list.get("apps")).hasSize(1);
+    }
+
+    @Test
+    void anAppWithTheSameNameButOtherRedirectsDoesNotReplaceTheEarlierOne() throws Exception {
+        String claude = registerClaude();
+        JsonNode one = exchange(claude, approve(claude, CLAUDE_REDIRECT, "profile:read", List.of("profile:read")), CLAUDE_REDIRECT);
+
+        String other = register("Claude", "[\"https://elsewhere.example/callback\"]").get("client_id").asText();
+        exchange(other, approve(other, "https://elsewhere.example/callback", "profile:read", List.of("profile:read")),
+                "https://elsewhere.example/callback");
+        assertThat(mcpStatus(one.get("access_token").asText())).isEqualTo(200);
+    }
+
+    @Test
+    void reconnectingALoopbackAppOnAnotherPortReplacesItsEarlierConnection() throws Exception {
+        String cliA = register("Claude Code", "[\"http://localhost:41001/callback\"]").get("client_id").asText();
+        JsonNode a = exchange(cliA, approve(cliA, "http://localhost:41001/callback", "profile:read", List.of("profile:read")),
+                "http://localhost:41001/callback");
+        String cliB = register("Claude Code", "[\"http://localhost:52002/callback\"]").get("client_id").asText();
+        JsonNode b = exchange(cliB, approve(cliB, "http://localhost:52002/callback", "profile:read", List.of("profile:read")),
+                "http://localhost:52002/callback");
+        assertThat(mcpStatus(a.get("access_token").asText())).isEqualTo(401);
+        assertThat(mcpStatus(b.get("access_token").asText())).isEqualTo(200);
+
+        String other = register("Claude Code", "[\"http://localhost:52003/other\"]").get("client_id").asText();
+        exchange(other, approve(other, "http://localhost:52003/other", "profile:read", List.of("profile:read")),
+                "http://localhost:52003/other");
+        assertThat(mcpStatus(b.get("access_token").asText())).isEqualTo(200);   // a different path is a different app
+    }
+
+    @Test
     void leavingTheWorkspaceKillsTheConnection() throws Exception {
         String client = registerClaude();
         JsonNode t = exchange(client, approve(client, CLAUDE_REDIRECT, "profile:read", List.of("profile:read")), CLAUDE_REDIRECT);
