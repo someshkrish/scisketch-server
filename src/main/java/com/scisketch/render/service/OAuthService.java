@@ -223,6 +223,7 @@ public class OAuthService {
 
         // A fresh approval replaces the app's earlier connection for the same account and workspace.
         tokens.revokeGrants(stored.getUserId(), client.getClientId(), stored.getOrgId(), now);
+        revokeReRegisteredGrants(stored.getUserId(), stored.getOrgId(), client, now);
 
         ApiToken token = new ApiToken();
         token.setKind(ApiToken.KIND_OAUTH);
@@ -237,6 +238,27 @@ public class OAuthService {
         token = tokens.save(token);
         codes.setIssuedToken(codeHash, token.getId());
         return respond(token, access, refresh, now);
+    }
+
+    /**
+     * Apps register a brand-new client on every reconnect (claude.ai, Claude Desktop, Claude Code), so
+     * the replace-by-client-id above never sees the old grant and Account settings lists the app twice.
+     * A sibling is a self-registered client with the same name and the same redirect signature (the
+     * port of a loopback redirect does not count). The same app connected from two machines on one
+     * account is therefore one connection: the later approval replaces the earlier.
+     */
+    private void revokeReRegisteredGrants(String userId, String orgId, OAuthClient client, LocalDateTime now) {
+        if (!OAuthClient.DYNAMIC.equals(client.getRegistration())) {
+            return;
+        }
+        Set<String> mine = OAuthRedirects.signature(client.getRedirectUriList());
+        List<String> siblings = clients.findByRegistrationAndClientNameIgnoreCaseAndClientIdNot(
+                        OAuthClient.DYNAMIC, client.getClientName(), client.getClientId()).stream()
+                .filter(c -> OAuthRedirects.signature(c.getRedirectUriList()).equals(mine))
+                .map(OAuthClient::getClientId).toList();
+        if (!siblings.isEmpty()) {
+            tokens.revokeGrantsForClients(userId, siblings, orgId, now);
+        }
     }
 
     @Transactional(noRollbackFor = OAuthException.class)

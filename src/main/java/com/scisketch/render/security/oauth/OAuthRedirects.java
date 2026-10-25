@@ -74,6 +74,27 @@ public final class OAuthRedirects {
         }
     }
 
+    /**
+     * What identifies an app by where it sends the user back to: the redirect URIs, with the port of a
+     * loopback one left out (a CLI listens on a different free port each run). Two registrations with
+     * the same signature are the same app.
+     */
+    public static Set<String> signature(List<String> uris) {
+        Set<String> out = new java.util.TreeSet<>();
+        for (String u : uris) {
+            try {
+                URI parsed = new URI(u);
+                out.add(isLoopback(parsed)
+                        ? "loopback:" + parsed.getHost().toLowerCase() + java.util.Objects.toString(parsed.getRawPath(), "")
+                                + (parsed.getRawQuery() == null ? "" : "?" + parsed.getRawQuery())
+                        : u);
+            } catch (Exception e) {
+                out.add(u);
+            }
+        }
+        return out;
+    }
+
     private static boolean isLoopback(URI uri) {
         return uri.getHost() != null && LOOPBACK_HOSTS.contains(uri.getHost().toLowerCase());
     }
