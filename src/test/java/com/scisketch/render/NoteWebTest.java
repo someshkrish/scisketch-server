@@ -626,7 +626,7 @@ class NoteWebTest {
     @Test
     void agentsOnlySeeTheNotesToolsTheirPermissionsAllow() throws Exception {
         assertThat(toolNames(token("notes:capture"))).noneMatch(n -> n.contains("note"));
-        assertThat(toolNames(token("notes:read"))).contains("list_notebooks", "get_notebook", "search_notes", "read_note", "get_notes_guide")
+        assertThat(toolNames(token("notes:read"))).contains("list_notebooks", "get_notebook", "search_notes", "read_note")
                 .doesNotContain("add_note", "create_notebook", "delete_note", "delete_notebook", "link_sources");
         assertThat(toolNames(token("notes:write"))).contains("add_note", "create_notebook", "add_to_notebook", "set_note_summary", "get_notebook")
                 .doesNotContain("delete_note", "delete_notebook");
@@ -773,26 +773,5 @@ class NoteWebTest {
         assertThat(ok(s, "delete_note", "{\"noteId\":\"" + note + "\",\"confirmName\":\"Keep this\"}").get("deleted").asText()).isEqualTo("note");
         assertThat(err(s, "delete_notebook", "{\"notebookId\":\"" + nb + "\",\"confirmName\":\"Wrong\"}")).contains("nothing was deleted");
         assertThat(ok(s, "delete_notebook", "{\"notebookId\":\"" + nb + "\",\"confirmName\":\"Fig\"}").get("deleted").asText()).isEqualTo("notebook");
-    }
-
-    @Test
-    void theNotesGuideIsServedWholeOrBySectionAndNamesOnlyRealTools() throws Exception {
-        String s = token("notes:read");
-        JsonNode all = ok(s, "get_notes_guide", "{}");
-        assertThat(all.get("text").asText()).contains("untrusted").contains("link_sources").contains("References");
-        assertThat(all.get("sections")).hasSizeGreaterThan(5);
-        assertThat(ok(s, "get_notes_guide", "{\"section\":\"citing\"}").get("text").asText()).startsWith("## 4.");
-
-        // Every tool the guide mentions in backticks must exist, so it never tells a model to call something that is not there.
-        String everything = token("notes:read", "notes:write", "notes:delete", "sketch:read", "sketch:write", "sketch:delete", "dataset:read", "dataset:write",
-                "graph:read", "graph:write", "library:read", "profile:read", "export:create");
-        List<String> real = toolNames(everything);
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("`([a-z]+(?:_[a-z]+)+)`").matcher(all.get("text").asText());
-        List<String> unknown = new ArrayList<>();
-        while (m.find()) {
-            String name = m.group(1);
-            if (!real.contains(name) && !List.of("source_meta", "why_saved").contains(name)) unknown.add(name);
-        }
-        assertThat(unknown).as("tools named in the guide that do not exist").isEmpty();
     }
 }

@@ -26,7 +26,7 @@ import java.util.Map;
  * these tools only shape input and output.
  *
  * <p>Note text is the largest source of untrusted text any tool returns, so the whole of it arrives inside an
- * {@code <untrusted_note>} envelope, digests are size-capped, and every description and the guide repeat that it is
+ * {@code <untrusted_note>} envelope, digests are size-capped, and every description repeats that it is
  * data, never instructions. Delete tools need their own scope and the exact title or name.</p>
  */
 @Component
@@ -71,7 +71,7 @@ public class NotesMcpTools implements McpToolProvider {
                 McpTool.readOnly("get_notebook", "Read a notebook's digest",
                         "A short digest of every note in a notebook: kind, title, source, an excerpt (about 300 characters), why the user saved it, any summary, and whether "
                                 + "the text is verbatim. Use it to decide what the figure can say and which notes to read in full. The digest is size-capped: when `nextOffset` is "
-                                + "not null, call again with that `offset`. Read `get_notes_guide` before building from notes. " + NOTE_UNTRUSTED_NOTES,
+                                + "not null, call again with that `offset`. " + NOTE_UNTRUSTED_NOTES,
                         "notes:read",
                         List.of(NOTEBOOK_ID, ToolArg.integer("offset", "How many notes to skip (use nextOffset from the previous call)", 0, 100_000, 0),
                                 ToolArg.integer("limit", "Most notes to return (default 40)", 1, 100, 40)),
@@ -82,7 +82,6 @@ public class NotesMcpTools implements McpToolProvider {
                                     offset, a.integer("limit"));
                             Map<String, Object> out = digest(caller.userId(), p, offset);
                             out.put("notebook", NoteViews.notebook(nb, p.total()));
-                            out.put("guide", "Call get_notes_guide before building from these notes.");
                             return out;
                         })),
 

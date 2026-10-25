@@ -217,7 +217,7 @@ class McpEndpointWebTest {
         String secret = createToken("[\"sketch:read\"]");
         List<String> names = new ArrayList<>();
         rpc(secret, "tools/list", "{}").at("/result/tools").forEach(t -> names.add(t.get("name").asText()));
-        assertThat(names).containsExactlyInAnyOrder("list_sketches", "list_shared_sketches", "list_folders", "get_sketch", "get_sketch_outline", "list_nodes", "get_poster_settings", "get_poster_guide", "render_slide", "render_poster", "lint_slide", "list_revisions", "compare_revisions", "render_revision", "get_illustration_guide");
+        assertThat(names).containsExactlyInAnyOrder("list_sketches", "list_shared_sketches", "list_folders", "get_sketch", "get_sketch_outline", "list_nodes", "get_poster_settings", "render_slide", "render_poster", "lint_slide", "list_revisions", "compare_revisions", "render_revision");
     }
 
     @Test
@@ -1014,15 +1014,6 @@ class McpEndpointWebTest {
         datasetWithRows(id("ds"), id("mine"), id("u1"),
                 "[{\"Metric\":\"MSE\",\"Score\":\"0.32\"},{\"Metric\":\"Rank\",\"Score\":\"0.29\"}]", "Metric", "category", "Score", "number");
         String secret = createToken("[\"graph:read\",\"graph:write\",\"dataset:read\"]");
-        assertThat(toolNames(secret)).contains("get_graph_guide");
-        assertThat(toolNames(createToken("[\"sketch:read\"]"))).doesNotContain("get_graph_guide");
-
-        // the guide: whole, or one section
-        JsonNode guide = okTool(secret, "get_graph_guide", "{}");
-        assertThat(guide.get("text").asText()).contains("Edit Graph Style", "legendPosition", "mono_blue");
-        assertThat(okTool(secret, "get_graph_guide", "{\"section\":\"charts\"}").get("text").asText()).startsWith("## 2.").doesNotContain("## 3.");
-        errTool(secret, "get_graph_guide", "{\"section\":\"nope\"}");
-
         // every argument has an allowed-values / range check
         String base = "{\"datasetId\":" + q(id("ds")) + ",\"name\":\"All settings\",\"chartType\":\"column\",\"xAxis\":\"Metric\",\"yAxes\":[\"Score\"]";
         assertThat(errTool(secret, "create_graph", base + ",\"bgColor\":\"red\"}")).contains("bgColor");
@@ -1366,25 +1357,14 @@ class McpEndpointWebTest {
     }
 
     @Test
-    void thePosterGuideIsServedWholeOrBySectionAndCreatingAPosterPointsToIt() throws Exception {
+    void creatingAPosterSaysToSetTheCanvasFirstAndTheInstructionsPointToTheSkills() throws Exception {
         String secret = createToken("[\"sketch:read\",\"sketch:write\"]");
-        JsonNode all = okTool(secret, "get_poster_guide", "{}");
-        assertThat(all.get("section").asText()).isEqualTo("all");
-        assertThat(all.get("guideVersion").asText()).isNotBlank().isNotEqualTo("unknown");
-        assertThat(all.get("text").asText()).contains("Before you build", "Layout physics", "set_poster_canvas", "Self-critique");
-        assertThat(all.get("sections").size()).isGreaterThanOrEqualTo(8);
-
-        JsonNode brief = okTool(secret, "get_poster_guide", "{\"section\":\"brief\"}");
-        assertThat(brief.get("text").asText()).startsWith("## 1.").contains("Diagrams", "Graphs", "Theme").doesNotContain("Layout physics");
-        assertThat(brief.get("text").asText().length()).isLessThan(all.get("text").asText().length() / 3);
-        errTool(secret, "get_poster_guide", "{\"section\":\"nope\"}");
-        assertThat(errTool(createToken("[\"library:read\"]"), "get_poster_guide", "{}")).contains("sketch:read");
-
         JsonNode poster = okTool(secret, "create_sketch", "{\"kind\":\"poster\",\"name\":\"Guided\"}");
-        assertThat(poster.get("next").asText()).contains("get_poster_guide").contains("set_poster_canvas");
+        assertThat(poster.get("next").asText()).contains("set_poster_canvas").doesNotContain("guide");
         assertThat(okTool(secret, "create_sketch", "{\"kind\":\"illustration\",\"name\":\"Not a poster\"}").has("next")).isFalse();
-        assertThat(rpc(secret, "initialize", "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}")
-                .at("/result/instructions").asText()).contains("get_poster_guide");
+        String instructions = rpc(secret, "initialize", "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}")
+                .at("/result/instructions").asText();
+        assertThat(instructions).contains("scisketch-skills").doesNotContain("_guide");
     }
 
     @Test
@@ -2304,28 +2284,6 @@ class McpEndpointWebTest {
             checked++;
         }
         assertThat(checked).as("the notes tools were found and exercised").isGreaterThanOrEqualTo(11);
-    }
-
-    /** A guide that names a tool that does not exist would send the model to call it; every `snake_case` name in it must be a real tool. */
-    @Test
-    void theIllustrationGuideOnlyNamesToolsThatExist() throws Exception {
-        String secret = createToken("[\"sketch:read\"]");
-        String text = JSON.readTree(text(callTool(secret, "get_illustration_guide", "{}"))).get("text").asText();
-        java.util.Set<String> real = new java.util.HashSet<>();
-        registry.all().forEach(t -> real.add(t.name()));
-        java.util.Set<String> notTools = java.util.Set.of("rounded_rect");   // a shape kind, not a tool
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("`([a-z]+(?:_[a-z]+)+)`").matcher(text);
-        int checked = 0;
-        while (m.find()) {
-            if (notTools.contains(m.group(1))) continue;
-            assertThat(real).as("the guide names `" + m.group(1) + "`").contains(m.group(1));
-            checked++;
-        }
-        assertThat(checked).isGreaterThan(30);
-        // and the guide mentions each illustration tool that matters for a deck
-        for (String tool : List.of("duplicate_slide", "set_slide_size", "lint_slide", "create_revision", "restore_revision", "list_revisions", "compare_revisions", "render_revision")) {
-            assertThat(text).as(tool).contains(tool);
-        }
     }
 
     @Test

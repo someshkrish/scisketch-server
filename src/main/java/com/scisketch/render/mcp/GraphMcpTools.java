@@ -163,11 +163,6 @@ public class GraphMcpTools implements McpToolProvider {
             ToolArg.enumOf("grid", "Gridlines: show (default) or hide", null, "show", "hide"),
             ToolArg.color("gridColor", "Gridline colour (default #DDDDDD)"));
 
-    /** Names of the look-and-feel arguments create_graph / update_graph take (the guide must document every one: GraphGuideMcpToolsTest). */
-    static List<String> styleArgNames() {
-        return STYLE_ARGS.stream().map(ToolArg::name).toList();
-    }
-
     /**
      * Folds style arguments into a style map shaped like the editor's {@code styleOverrides} (camelCase keys, {@code colors} as a list).
      * Only the fields given change. Colour precedence: barColor, then colors, then palette. Returns whether anything was given.
@@ -237,7 +232,7 @@ public class GraphMcpTools implements McpToolProvider {
                 McpTool.write("create_graph", "Create a graph from a dataset",
                         "Create a graph on one of your datasets: pick the chart type and which columns map to x / y / grouping. Column names are checked "
                                 + "against the dataset (see get_dataset_columns). The graph appears in the sketch immediately; its preview image is "
-                                + "drawn and stored right away (the result's previewImage says whether that worked). Sub-datasets/filters are not created here. Every setting of the editor's style panel is an argument here (text and labels, fonts, palette, legend, background and grid); call get_graph_guide first. For a figure that will sit on a poster raise the text sizes (e.g. tickFontSize 16-18, axisFontSize 18-20, titleFontSize 22-24) and give a one-series column / barh chart a single barColor.",
+                                + "drawn and stored right away (the result's previewImage says whether that worked). Sub-datasets/filters are not created here. Every setting of the editor's style panel is an argument here (text and labels, fonts, palette, legend, background and grid). For a figure that will sit on a poster raise the text sizes (e.g. tickFontSize 16-18, axisFontSize 18-20, titleFontSize 22-24) and give a one-series column / barh chart a single barColor.",
                         "graph:write", false, createArgs, (caller, a) -> withPreview(caller.userId(), tx.execute(status -> createGraph(caller.userId(), a)))),
 
                 McpTool.write("update_graph", "Edit a graph",

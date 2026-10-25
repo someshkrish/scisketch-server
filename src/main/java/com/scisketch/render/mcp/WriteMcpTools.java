@@ -69,7 +69,7 @@ public class WriteMcpTools implements McpToolProvider {
                 McpTool.write("create_sketch", "Create an illustration or poster",
                         "Create a new, empty illustration or poster (optionally inside a folder). A new poster is created without content: its "
                                 + "layout is set up by the first add_poster_section, so build it with add_poster_section / add_poster_text / add_poster_image, "
-                                + "or start from a template with create_sketch_from_template. Building a poster? Call get_poster_guide first.",
+                                + "or start from a template with create_sketch_from_template. Building a poster? Set the canvas first (set_poster_canvas), then add sections.",
                         "sketch:write", false,
                         List.of(ToolArg.requiredEnum("kind", "illustration or poster", "illustration", "poster"),
                                 ToolArg.requiredString("name", "Sketch name (1-120 characters)", 120),
@@ -77,7 +77,7 @@ public class WriteMcpTools implements McpToolProvider {
                         (caller, a) -> createSketch(caller.userId(), a)),
 
                 McpTool.write("create_sketch_from_template", "Create a sketch from a template",
-                        "Copy a published template (find ids with search_templates) into a new sketch the user owns. Use this to start a poster (call get_poster_guide first).",
+                        "Copy a published template (find ids with search_templates) into a new sketch the user owns. Use this to start a poster.",
                         "sketch:write", false,
                         List.of(ToolArg.id("templateId", "The template id from search_templates", true),
                                 ToolArg.string("name", "Rename the copy (default: the template's name)", 120)),
@@ -214,13 +214,13 @@ public class WriteMcpTools implements McpToolProvider {
             folderId = value(moved, "folderId");
         }
         Map<String, Object> out = sketchResult(id, text(made, "name", 120), made.path("type"), folderId);
-        if (a.str("kind").equals("poster")) out.put("next", POSTER_GUIDE_HINT);
+        if (a.str("kind").equals("poster")) out.put("next", POSTER_NEXT_HINT);
         return out;
     }
 
-    /** Shown when a poster is created: the model has just started a poster, which is exactly when the guide matters. */
-    static final String POSTER_GUIDE_HINT = "Poster created. If you have not read it yet, call get_poster_guide now (question round, layout rules, canvas size, every setting); "
-            + "then set the canvas size with set_poster_canvas before adding text.";
+    /** Shown when a poster is created: the model has just started a poster, which is exactly when the canvas size matters. */
+    static final String POSTER_NEXT_HINT = "Poster created. Set the canvas size with set_poster_canvas before adding text (font sizes do not rescale), "
+            + "then add sections with add_poster_section and the title banner last.";
 
     private Object folderResult(org.springframework.http.ResponseEntity<?> response) {
         JsonNode f = McpSupport.body(mapper, response);

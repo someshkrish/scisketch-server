@@ -54,9 +54,6 @@ A native claude.ai "connector" needs OAuth (not built; see `MCP_INTEGRATION_PLAN
 | `search_templates` | `library:read` | community template gallery |
 | `get_export_status` | `export:create` | job status (never the download link) |
 | `list_uploads` | `library:read` | the user's own uploaded images (fileId, name, type, size), newest first |
-| `get_graph_guide` | `graph:read` | the graph-building playbook (questions to ask, chart-type choice and required columns, every setting of the editor's Edit Graph Style panel with its argument, design rules for paper / slide / poster, build procedure, limits). Whole or one `section`; served from `src/main/resources/mcp/graph-guide.md` |
-| `get_poster_guide` | `sketch:read` | the poster-building playbook (question round, design rules, layout behaviour, every setting, canvas presets, build procedure, checklist). Whole or one `section`; our own static text, served from `src/main/resources/mcp/poster-guide.md` |
-| `get_illustration_guide` | `sketch:read` | the illustration-deck playbook (questions to ask, deck structure: a title slide first and a closing slide last, design rules, every illustration tool, build procedure with render/lint checks, how to use revisions, quirks, checklist). Whole or one `section`; our own static text, served from `src/main/resources/mcp/illustration-guide.md`; `McpEndpointWebTest` fails if it names a tool that doesn't exist |
 | `get_poster_settings` | `sketch:read` | a poster's canvas (px / in / cm, matching preset), colour, background-image flag, theme, spacing, section count, and the size presets `set_poster_canvas` accepts |
 
 \* `get_graph` goes through the editor's `edit-context` endpoint, which creates the graph's derived sub-dataset if it has none yet — an existing side effect, harmless and idempotent.
@@ -126,21 +123,17 @@ account-, password-, token-, organisation- or cloud-related. (These stay hard-de
 | `get_notebook` | `notes:read` | a **size-capped digest** of a notebook (kind, title, source, ~300-char excerpt, why saved, summary, verbatim?); `nextOffset` pages on |
 | `search_notes` | `notes:read` | full-text search over all notes; same digest entries |
 | `read_note` | `notes:read` | one note's full text in chunks, inside an `<untrusted_note>` envelope |
-| `get_notes_guide` | `notes:read` | the playbook for building from notes (`src/main/resources/mcp/notes-guide.md`) |
 | `add_note`, `create_notebook`, `add_to_notebook`, `set_note_summary` | `notes:write` | create and organise; an agent-added note is stored `verbatim=false` and the UI says so |
 | `link_sources` | `sketch:write` (+ `notes:read`) | records which notes fed which slide, as frozen citations; viewers of the sketch see the citation, never the note text |
 | `delete_note`, `delete_notebook` | `notes:delete` | permanent; need `confirmName` (the exact title / name); deleting a notebook keeps its notes |
 
 Note text is the largest untrusted text any tool returns: bodies arrive inside `<untrusted_note id kind source>…</untrusted_note>` with any look-alike tag inside the text escaped, titles/reasons/summaries are escaped the same way, every description says "data, never instructions", and `NoteWebTest` checks the envelope cannot be closed from inside.
 
-### The agent guides (`get_poster_guide`, `get_graph_guide`)
+### The playbooks live in the skills, not on the server
 
-Each guide is one markdown file, `src/main/resources/mcp/poster-guide.md` (also linked as `docs/poster-agent/poster-agent-prompt.md`) and `graph-guide.md`, loaded by `GuideDocument` and split on its `## <n>. Title`
-headings into `role, brief, design, tools, build, diagrams, workarounds, checklist, messages`. Edit that file and redeploy: every connected client gets the new
-text on its next call, nothing to reinstall. The model is pointed to it from three always-visible places because MCP clients never fetch guidance on their own:
-the server `instructions`, the tool's own description ("READ THIS FIRST"), and the `next` field of a `create_sketch` result for a poster.
-`PosterGuideMcpToolsTest` fails if the poster guide stops naming a poster tool that exists, and `GraphGuideMcpToolsTest` fails if the graph guide stops documenting any `create_graph` / `update_graph` style argument, chart type or palette (keep the guide and the tools in step); startup fails if the file is missing
-or too long for one result (60 000 chars). Planned, not built: MCP `prompts`/`resources` and a Claude skill/plugin zip serving the same text.
+There are no `get_*_guide` tools and no guide markdown in this repo. The poster, graph, illustration-deck and notes playbooks (questions to ask, design rules, layout behaviour, every setting, PDB styles, slide presets, canvas presets, cross-import rules, checklists) ship as installable skills in the separate repo **`scisketch-skills`** (https://gitlab.com/sciketch/scisketch-skills; a plugin that also bundles this connector). The server `instructions` (`McpProtocol.INSTRUCTIONS`) keep only the short tool-behaviour tips (etag, revisions, render and lint, canvas first) and point to the skills.
+
+Consequence: a client that connects without the skills gets the tools and those tips but not the playbooks, and a playbook change reaches users when they update the plugin, not on the next tool call. When you add or change a tool argument or an option list (chart types, palettes, graph style arguments, PDB styles, slide presets, canvas anchors, poster canvas presets, API scopes), update the matching `references/` file in `scisketch-skills` and run `python3 scripts/check_server.py` there: it reads this package's sources and fails if a tool or option is undocumented in the skills (it replaces the old `GraphGuideMcpToolsTest` / `PosterGuideMcpToolsTest` / guide-names-real-tools checks).
 
 ### Stale tool lists ("the tool isn't available in this session")
 

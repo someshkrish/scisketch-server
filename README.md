@@ -865,7 +865,7 @@ erDiagram
 
 **Rules the code enforces** (`NoteService`, one place for REST and MCP): everything is scoped to the owner (another user's note or notebook is a 404); text is cleaned on the way in (control, zero-width and bidirectional-override characters removed; only `http(s)` links, tracking parameters and credentials dropped); capture is idempotent (`client_capture_id`) and de-duplicated (`content_hash`); caps of 5,000 notes and 200 notebooks per user; an `IMAGE` note must point at an image the caller already owns.
 
-**Permissions** (`ApiScope`): `notes:capture` is append-only (add a note, list notebook *names*; the browser extension holds only this), `notes:read`, `notes:write` (includes read and capture), `notes:delete` (separate, never in a preset). REST: `/notes/v1/*` (`NoteController`); MCP: `NotesMcpTools`, `NotesGuideMcpTools`. Tests: `NoteWebTest` (22), plus `McpEndpointWebTest.notesToolsRunCleanlyOnMinimalInput`.
+**Permissions** (`ApiScope`): `notes:capture` is append-only (add a note, list notebook *names*; the browser extension holds only this), `notes:read`, `notes:write` (includes read and capture), `notes:delete` (separate, never in a preset). REST: `/notes/v1/*` (`NoteController`); MCP: `NotesMcpTools`. Tests: `NoteWebTest` (22), plus `McpEndpointWebTest.notesToolsRunCleanlyOnMinimalInput`.
 
 ---
 
